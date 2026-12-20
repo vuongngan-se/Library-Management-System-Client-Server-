@@ -234,16 +234,17 @@
                                         <children>
                                             <HBox alignment="CENTER_LEFT" spacing="10.0">
                                                 <children>
-                                                    <StackPane style="-fx-background-color: #e2e8f0; -fx-min-width: 52; -fx-min-height: 70; -fx-max-width: 52; -fx-max-height: 70; -fx-background-radius: 6; -fx-border-color: #cbd5e1; -fx-border-radius: 6;">
+                                                    <StackPane onMouseClicked="#handlePreviewBookCover" style="-fx-background-color: #e2e8f0; -fx-min-width: 60; -fx-min-height: 84; -fx-max-width: 60; -fx-max-height: 84; -fx-background-radius: 6; -fx-border-color: #cbd5e1; -fx-border-radius: 6; -fx-cursor: hand;">
                                                         <children>
-                                                            <Label text="📖" style="-fx-font-size: 20px;" />
-                                                            <ImageView fx:id="imgBookCoverPreview" fitHeight="68.0" fitWidth="50.0" pickOnBounds="true" preserveRatio="true" />
+                                                            <Label text="📖" style="-fx-font-size: 22px;" />
+                                                            <ImageView fx:id="imgBookCoverPreview" fitHeight="82.0" fitWidth="58.0" pickOnBounds="true" preserveRatio="true" />
                                                         </children>
                                                     </StackPane>
                                                     <VBox spacing="3.0" HBox.hgrow="ALWAYS">
                                                         <children>
                                                             <Label style="-fx-font-weight: bold; -fx-font-size: 12px; -fx-text-fill: #1e3a8a;" text="📁 Kho Tài Nguyên Socket" />
                                                             <Label fx:id="lblBookAssetStatus" style="-fx-font-size: 11px; -fx-text-fill: #475569;" text="Chọn sách để xem bìa &amp; E-Book" wrapText="true" />
+                                                            <Label style="-fx-font-size: 10px; -fx-text-fill: #3b82f6;" text="🔍 Nhấn vào ảnh bìa để phóng to" />
                                                         </children>
                                                     </VBox>
                                                 </children>

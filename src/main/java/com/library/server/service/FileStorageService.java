@@ -122,23 +122,74 @@ public class FileStorageService {
 
     private static synchronized void initDirectoriesAndSamples() {
         ensureDirectories();
-        // Khởi tạo bìa sách & E-Book PDF mẫu cho các đầu sách tiêu biểu để sẵn sàng demo ngay
-        int[] sampleIds = {101, 102, 103, 104, 105, 106, 113, 120, 145};
+        upgradeLegacyAutoCoversOnce();
+
         List<Book> allBooks = InMemoryStore.getAllBooks();
-        for (int id : sampleIds) {
-            Book b = allBooks.stream().filter(x -> x.getBookId() == id).findFirst().orElse(null);
-            if (b == null) continue;
-            if (findAssetFile(id, "COVER") == null) {
-                byte[] png = generateSampleCoverPng(b);
-                if (png != null && png.length > 0) {
-                    saveAssetFile(id, "COVER", "cover_" + id + ".png", png);
-                }
-            }
-            if (findAssetFile(id, "EBOOK") == null) {
+        // Khởi tạo ảnh bìa PNG chuyên biệt cho TOÀN BỘ sách trong thư viện (nếu chưa có)
+        for (Book b : allBooks) {
+            ensureCoverForBook(b);
+        }
+
+        // Khởi tạo E-Book PDF mẫu phong phú trên tất cả 15 thể loại
+        Set<Integer> ebookSampleIds = new HashSet<>(Arrays.asList(
+                101, 102, 103, 104, 105, 106, 113, 120,
+                125, 135, 145, 155, 163, 172, 178, 184, 189, 194, 199, 202
+        ));
+        for (Book b : allBooks) {
+            if (!ebookSampleIds.contains(b.getBookId())) continue;
+            if (findAssetFile(b.getBookId(), "EBOOK") == null) {
                 byte[] pdf = generateSampleEbookPdf(b);
                 if (pdf != null && pdf.length > 0) {
-                    String slug = sanitizeFileName("ebook_" + id + "_" + b.getTitle()) + ".pdf";
-                    saveAssetFile(id, "EBOOK", slug, pdf);
+                    String slug = sanitizeFileName("ebook_" + b.getBookId() + "_" + b.getTitle()) + ".pdf";
+                    saveAssetFile(b.getBookId(), "EBOOK", slug, pdf);
+                }
+            }
+        }
+    }
+
+    /**
+     * Nâng cấp một lần các file bìa mẫu tự sinh cũ (v1) sang mẫu thiết kế mới v2 (300x420 theo thể loại),
+     * đồng thời giữ nguyên 100% ảnh bìa tùy chỉnh do Thủ thư/Admin tải lên.
+     */
+    private static void upgradeLegacyAutoCoversOnce() {
+        try {
+            Path marker = coversDir().resolve(".covers_v3");
+            if (Files.exists(marker)) {
+                return;
+            }
+            File[] existing = coversDir().toFile().listFiles((d, name) -> name.matches("book_\\d+_cover_\\d+\\.png"));
+            if (existing != null) {
+                for (File f : existing) {
+                    f.delete();
+                }
+            }
+            Files.writeString(marker, "v3", StandardCharsets.UTF_8);
+        } catch (IOException ignored) {}
+    }
+
+    /**
+     * Tự động sinh ảnh bìa mẫu nếu đầu sách hiện chưa có ảnh bìa trên Server.
+     */
+    public static synchronized void ensureCoverForBook(Book book) {
+        if (book == null || book.getBookId() <= 0) return;
+        ensureDirectories();
+        if (findAssetFile(book.getBookId(), "COVER") == null) {
+            byte[] png = generateSampleCoverPng(book);
+            if (png != null && png.length > 0) {
+                saveAssetFile(book.getBookId(), "COVER", "cover_" + book.getBookId() + ".png", png);
+            }
+        }
+    }
+
+    public static synchronized void deleteAssetsForBook(int bookId) {
+        if (bookId <= 0) return;
+        ensureDirectories();
+        String prefix = "book_" + bookId + "_";
+        for (Path dir : new Path[]{coversDir(), ebooksDir()}) {
+            File[] files = dir.toFile().listFiles((d, name) -> name.startsWith(prefix));
+            if (files != null) {
+                for (File f : files) {
+                    f.delete();
                 }
             }
         }
@@ -290,55 +341,162 @@ public class FileStorageService {
 
     private static byte[] generateSampleCoverPng(Book book) {
         try {
-            int w = 240;
-            int h = 320;
+            int w = 300;
+            int h = 420;
             BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
             Graphics2D g = img.createGraphics();
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
 
-            Color[] paletteTop = {
-                    new Color(30, 58, 138),
-                    new Color(6, 95, 70),
-                    new Color(109, 40, 217),
-                    new Color(153, 27, 27),
-                    new Color(15, 118, 110)
+            // Bảng màu tinh chỉnh theo 15 thể loại sách (mỗi cuốn có sắc độ & họa tiết riêng)
+            Color[][] categoryPalettes = {
+                    { new Color(30, 64, 175), new Color(15, 23, 42), new Color(56, 189, 248) },    // 1: Lập trình & PM
+                    { new Color(6, 95, 70),   new Color(6, 44, 34),  new Color(251, 191, 36) },    // 2: Kinh tế, Tài chính
+                    { new Color(153, 27, 27), new Color(55, 13, 18), new Color(252, 211, 77) },    // 3: Văn học VN
+                    { new Color(55, 48, 163), new Color(23, 20, 66), new Color(103, 232, 249) },   // 4: Ngoại ngữ
+                    { new Color(91, 33, 182), new Color(35, 12, 74), new Color(244, 114, 182) },   // 5: AI & Data Science
+                    { new Color(194, 65, 12), new Color(67, 20, 7),  new Color(253, 186, 116) },   // 6: Kỹ năng sống
+                    { new Color(120, 53, 15), new Color(41, 24, 9),  new Color(253, 230, 138) },   // 7: Lịch sử, Văn hóa
+                    { new Color(131, 24, 67), new Color(46, 11, 40), new Color(249, 168, 212) },   // 8: Tâm lý & Triết học
+                    { new Color(15, 118, 110),new Color(4, 47, 46),  new Color(94, 234, 212) },    // 9: Khoa học tự nhiên
+                    { new Color(4, 120, 87),  new Color(2, 44, 34),  new Color(110, 231, 183) },   // 10: Y học, Sức khỏe
+                    { new Color(51, 65, 85),  new Color(15, 23, 42), new Color(251, 113, 133) },   // 11: Văn học Nước ngoài
+                    { new Color(2, 132, 199), new Color(12, 74, 110),new Color(253, 224, 71) },    // 12: Thiếu nhi
+                    { new Color(17, 24, 39),  new Color(2, 6, 23),   new Color(34, 197, 94) },     // 13: Mạng & ATTT
+                    { new Color(157, 23, 77), new Color(60, 7, 36),  new Color(253, 164, 175) },   // 14: Thiết kế UI/UX
+                    { new Color(29, 78, 216), new Color(23, 37, 84), new Color(245, 158, 11) }     // 15: Quản trị Dự án
             };
-            Color c1 = paletteTop[Math.abs(book.getBookId()) % paletteTop.length];
-            Color c2 = new Color(15, 23, 42);
-            g.setPaint(new GradientPaint(0, 0, c1, w, h, c2));
+
+            int catIdx = book.getCategoryId() > 0
+                    ? (book.getCategoryId() - 1) % categoryPalettes.length
+                    : Math.abs(book.getBookId()) % categoryPalettes.length;
+            Color c1 = categoryPalettes[catIdx][0];
+            Color c2 = categoryPalettes[catIdx][1];
+            Color accent = categoryPalettes[catIdx][2];
+
+            // Chuyển sắc nhẹ theo mã sách để mỗi cuốn có điểm nhấn riêng
+            int shift = (book.getBookId() * 17) % 24 - 12;
+            Color c1Adjusted = new Color(
+                    Math.max(0, Math.min(255, c1.getRed() + shift)),
+                    Math.max(0, Math.min(255, c1.getGreen() - shift / 2)),
+                    Math.max(0, Math.min(255, c1.getBlue() + shift / 2))
+            );
+            g.setPaint(new GradientPaint(0, 0, c1Adjusted, w, h, c2));
             g.fillRect(0, 0, w, h);
 
-            // Spine strip & accent border
-            g.setColor(new Color(255, 255, 255, 35));
-            g.fillRect(0, 0, 14, h);
-            g.setColor(new Color(255, 255, 255, 80));
-            g.drawRect(18, 16, w - 34, h - 32);
-
-            g.setColor(new Color(147, 197, 253));
-            g.setFont(new Font("SansSerif", Font.BOLD, 11));
-            g.drawString("SMARTLIB DIGITAL EDITION", 28, 42);
-
-            // Wrapped title (ASCII safe fallback if font lacks glyphs? Java SansSerif supports Vietnamese UTF-8 on Windows!)
-            g.setColor(Color.WHITE);
-            g.setFont(new Font("SansSerif", Font.BOLD, 16));
-            String title = book.getTitle() != null ? book.getTitle() : ("Sach #" + book.getBookId());
-            List<String> lines = wrapText(title, 18);
-            int y = 96;
-            for (int i = 0; i < Math.min(lines.size(), 5); i++) {
-                g.drawString(lines.get(i), 28, y);
-                y += 24;
+            // Họa tiết hình học nền độc bản theo bookId
+            int patternType = Math.abs(book.getBookId()) % 4;
+            g.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 28));
+            if (patternType == 0) {
+                g.fillOval(w - 140, -40, 210, 210);
+                g.fillOval(-50, h - 140, 180, 180);
+            } else if (patternType == 1) {
+                for (int r = 70; r <= 210; r += 45) {
+                    g.drawOval(w - r - 20, h - r - 35, r * 2, r * 2);
+                }
+            } else if (patternType == 2) {
+                for (int gx = 36; gx < w - 20; gx += 26) {
+                    for (int gy = 50; gy < h - 50; gy += 26) {
+                        g.fillOval(gx, gy, 3, 3);
+                    }
+                }
+            } else {
+                int[] px = {w - 130, w, w};
+                int[] py = {0, 0, 160};
+                g.fillPolygon(px, py, 3);
+                int[] bx = {w, w, w - 120};
+                int[] by = {h - 170, h - 55, h - 55};
+                g.fillPolygon(bx, by, 3);
             }
 
-            g.setColor(new Color(226, 232, 240));
-            g.setFont(new Font("SansSerif", Font.PLAIN, 12));
-            String author = "Tac gia: " + (book.getAuthor() != null ? book.getAuthor() : "N/A");
-            if (author.length() > 26) author = author.substring(0, 26) + "...";
-            g.drawString(author, 28, 250);
+            // Gáy sách (spine) + đường rãnh bóng nổi 3D
+            g.setColor(new Color(255, 255, 255, 38));
+            g.fillRect(0, 0, 15, h);
+            g.setColor(new Color(0, 0, 0, 90));
+            g.fillRect(15, 0, 3, h);
+            g.setColor(new Color(255, 255, 255, 70));
+            g.drawRect(24, 18, w - 38, h - 36);
 
-            g.setColor(new Color(94, 234, 212));
-            g.setFont(new Font("SansSerif", Font.BOLD, 11));
-            g.drawString("MA SACH #" + book.getBookId() + " | E-BOOK PDF", 28, 284);
+            // Nhãn thể loại (Category Pill)
+            String fontFamily = selectCoverFontFamily();
+            String catRaw = book.getCategoryName();
+            if ((catRaw == null || catRaw.trim().isEmpty()) && book.getCategoryId() > 0) {
+                catRaw = InMemoryStore.getAllCategories().stream()
+                        .filter(c -> c.getCategoryId() == book.getCategoryId())
+                        .map(com.library.common.model.Category::getCategoryName)
+                        .findFirst()
+                        .orElse("");
+            }
+            if (catRaw == null || catRaw.trim().isEmpty()) {
+                catRaw = "SMARTLIB COLLECTION";
+            } else {
+                catRaw = catRaw.trim();
+            }
+            Font badgeFont = new Font(fontFamily, Font.BOLD, 10);
+            g.setFont(badgeFont);
+            String catLabel = renderableText(g.getFont(), catRaw.toUpperCase(Locale.ROOT), 30);
+            int pillW = Math.min(w - 58, g.getFontMetrics().stringWidth(catLabel) + 18);
+            g.setColor(new Color(255, 255, 255, 30));
+            g.fillRoundRect(34, 30, pillW, 22, 12, 12);
+            g.setColor(accent);
+            g.drawRoundRect(34, 30, pillW, 22, 12, 12);
+            g.drawString(catLabel, 43, 45);
+
+            // Đường phân cách mảnh
+            g.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 180));
+            g.fillRect(34, 66, 46, 3);
+
+            // Tiêu đề sách lớn với đổ bóng nhẹ
+            String rawTitle = book.getTitle() != null ? book.getTitle().trim() : ("Sách #" + book.getBookId());
+            int titleFontSize = rawTitle.length() > 42 ? 18 : 21;
+            Font titleFont = new Font(fontFamily, Font.BOLD, titleFontSize);
+            g.setFont(titleFont);
+            String safeTitle = renderableText(g.getFont(), rawTitle, 120);
+            List<String> lines = wrapText(safeTitle, rawTitle.length() > 42 ? 20 : 18);
+            int y = 112;
+            int maxLines = Math.min(lines.size(), 5);
+            for (int i = 0; i < maxLines; i++) {
+                String line = lines.get(i);
+                if (i == maxLines - 1 && lines.size() > maxLines && line.length() > 3) {
+                    line = line.substring(0, line.length() - 3) + "...";
+                }
+                g.setColor(new Color(0, 0, 0, 120));
+                g.drawString(line, 35, y + 2);
+                g.setColor(Color.WHITE);
+                g.drawString(line, 34, y);
+                y += 28;
+            }
+
+            // Tác giả & Nhà xuất bản
+            g.setFont(new Font(fontFamily, Font.BOLD, 12));
+            String authorRaw = (book.getAuthor() != null && !book.getAuthor().trim().isEmpty())
+                    ? book.getAuthor().trim() : "SmartLib Author";
+            String authorText = renderableText(g.getFont(), "Tác giả: " + authorRaw, 32);
+            g.setColor(new Color(226, 232, 240));
+            g.drawString(authorText, 34, 300);
+
+            g.setFont(new Font(fontFamily, Font.PLAIN, 11));
+            String pubRaw = (book.getPublisher() != null && !book.getPublisher().trim().isEmpty())
+                    ? book.getPublisher().trim() : "NXB SmartLib";
+            String pubLine = pubRaw + (book.getPublishYear() > 0 ? "  •  " + book.getPublishYear() : "");
+            g.setColor(new Color(148, 163, 184));
+            g.drawString(renderableText(g.getFont(), pubLine, 35), 34, 322);
+
+            // Thanh chân bìa sách (Footer Bar)
+            g.setColor(new Color(0, 0, 0, 110));
+            g.fillRect(25, h - 54, w - 40, 35);
+            g.setColor(accent);
+            g.fillRect(25, h - 54, 4, 35);
+
+            g.setFont(new Font(fontFamily, Font.BOLD, 11));
+            g.setColor(accent);
+            g.drawString("MÃ SÁCH #" + book.getBookId(), 38, h - 33);
+
+            g.setFont(new Font(fontFamily, Font.PLAIN, 10));
+            g.setColor(new Color(203, 213, 225));
+            String isbnText = book.getIsbn() != null && !book.getIsbn().isEmpty() ? book.getIsbn() : "SMARTLIB";
+            int isbnW = g.getFontMetrics().stringWidth(isbnText);
+            g.drawString(isbnText, w - 26 - isbnW, h - 33);
 
             g.dispose();
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
@@ -347,6 +505,23 @@ public class FileStorageService {
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    private static String selectCoverFontFamily() {
+        Font segoe = new Font("Segoe UI", Font.PLAIN, 14);
+        if ("Segoe UI".equalsIgnoreCase(segoe.getFamily()) && segoe.canDisplayUpTo("Lập trình Tiếng Việt Đắc") == -1) {
+            return "Segoe UI";
+        }
+        return Font.SANS_SERIF;
+    }
+
+    private static String renderableText(Font font, String text, int maxLen) {
+        if (text == null) return "";
+        String candidate = font.canDisplayUpTo(text) == -1 ? text : VietQRUtils.sanitizeAscii(text, maxLen + 20);
+        if (candidate.length() > maxLen) {
+            return candidate.substring(0, Math.max(1, maxLen - 3)) + "...";
+        }
+        return candidate;
     }
 
     private static List<String> wrapText(String text, int maxChars) {

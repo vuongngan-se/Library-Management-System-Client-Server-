@@ -293,6 +293,7 @@ public class LibraryService {
         }
         boolean ok = InMemoryStore.saveBook(book);
         if (ok) {
+            FileStorageService.ensureCoverForBook(book);
             ChatManager.broadcast(new ChatMessage("SYSTEM", "Hệ thống", "SYSTEM", "Thông tin sách '" + book.getTitle() + "' đã được cập nhật.", "SYNC_BOOKS"));
             return Response.success("Lưu thông tin sách thành công", book);
         }
@@ -310,6 +311,7 @@ public class LibraryService {
 
         boolean ok = InMemoryStore.deleteBook(bookId);
         if (ok) {
+            FileStorageService.deleteAssetsForBook(bookId);
             ChatManager.broadcast(new ChatMessage("SYSTEM", "Hệ thống", "SYSTEM", "Một đầu sách (ID: " + bookId + ") đã được xóa khỏi hệ thống.", "SYNC_BOOKS"));
             return Response.success("Xóa sách thành công", bookId);
         }

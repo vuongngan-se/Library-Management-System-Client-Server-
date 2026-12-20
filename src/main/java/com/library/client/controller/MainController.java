@@ -1801,6 +1801,60 @@ public class MainController {
     }
 
     @FXML
+    public void handlePreviewBookCover() {
+        if (selectedBook == null) {
+            showAlert("Thông báo", "Vui lòng chọn một cuốn sách từ danh sách trước.");
+            return;
+        }
+        Image coverImg = coverImageCache.get(selectedBook.getBookId());
+        if (coverImg == null && imgBookCoverPreview != null) {
+            coverImg = imgBookCoverPreview.getImage();
+        }
+        if (coverImg == null) {
+            showAlert("Ảnh bìa sách", "Đầu sách #" + selectedBook.getBookId() + " hiện chưa tải xong hoặc chưa có ảnh bìa.");
+            return;
+        }
+
+        Dialog<Void> dlg = new Dialog<>();
+        dlg.setTitle("Ảnh Bìa Sách - #" + selectedBook.getBookId());
+        dlg.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
+
+        ImageView largeView = new ImageView(coverImg);
+        largeView.setFitWidth(280);
+        largeView.setFitHeight(392);
+        largeView.setPreserveRatio(true);
+
+        StackPane imgFrame = new StackPane(largeView);
+        imgFrame.setStyle("-fx-background-color: #0f172a; -fx-padding: 6; -fx-background-radius: 10; -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.25), 14, 0, 0, 4);");
+
+        VBox metaBox = new VBox(8);
+        metaBox.setPrefWidth(250);
+        metaBox.setAlignment(Pos.TOP_LEFT);
+        Label lblTitle = new Label(selectedBook.getTitle());
+        lblTitle.setWrapText(true);
+        lblTitle.setStyle("-fx-font-size: 16px; -fx-font-weight: bold; -fx-text-fill: #0f172a;");
+
+        Label lblAuthor = new Label("✍ Tác giả: " + (selectedBook.getAuthor() != null ? selectedBook.getAuthor() : "N/A"));
+        lblAuthor.setWrapText(true);
+        Label lblCat = new Label("🏷 Thể loại: " + (selectedBook.getCategoryName() != null ? selectedBook.getCategoryName() : "N/A"));
+        lblCat.setWrapText(true);
+        Label lblPub = new Label("🏢 NXB: " + (selectedBook.getPublisher() != null ? selectedBook.getPublisher() : "N/A")
+                + (selectedBook.getPublishYear() > 0 ? " (" + selectedBook.getPublishYear() + ")" : ""));
+        lblPub.setWrapText(true);
+        Label lblIsbn = new Label("🔖 ISBN: " + (selectedBook.getIsbn() != null ? selectedBook.getIsbn() : "N/A"));
+        Label lblStock = new Label(String.format("📦 Kho khả dụng: %d / %d cuốn", selectedBook.getAvailableQuantity(), selectedBook.getQuantity()));
+        lblStock.setStyle("-fx-font-weight: bold; -fx-text-fill: #15803d;");
+
+        metaBox.getChildren().addAll(lblTitle, new Separator(), lblAuthor, lblCat, lblPub, lblIsbn, lblStock);
+
+        HBox content = new HBox(18, imgFrame, metaBox);
+        content.setPadding(new Insets(14));
+        content.setAlignment(Pos.CENTER_LEFT);
+        dlg.getDialogPane().setContent(content);
+        dlg.showAndWait();
+    }
+
+    @FXML
     public void handleUploadBookCover() {
         if (selectedBook == null) {
             showAlert("Thông báo", "Vui lòng chọn một cuốn sách trong bảng trước khi tải lên ảnh bìa.");

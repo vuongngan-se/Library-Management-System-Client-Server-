@@ -68,13 +68,31 @@ public class SocketFileTransferAndBroadcastTest {
     }
 
     @Test
-    @DisplayName("Test Default Sample Cover PNG and E-Book PDF Generation")
+    @DisplayName("Test Default Sample Cover PNG (All Books) and E-Book PDF Generation")
     void testDefaultSamplePdfAndCoverGenerated() throws Exception {
         FileStorageService.BookAssetsInfo info = FileStorageService.getBookAssetsInfo(101);
         assertTrue(info.hasCover, "Sách #101 phải có ảnh bìa mẫu");
         assertTrue(info.hasEbook, "Sách #101 phải có E-Book PDF mẫu");
-        assertTrue(info.coverSize > 100);
+        assertTrue(info.coverSize > 500);
         assertTrue(info.ebookSize > 500);
+
+        List<com.library.common.model.Book> allBooks = InMemoryStore.getAllBooks();
+        assertTrue(allBooks.size() >= 100, "Danh mục thư viện phải có ít nhất 100 đầu sách");
+        for (com.library.common.model.Book b : allBooks) {
+            FileStorageService.BookAssetsInfo bInfo = FileStorageService.getBookAssetsInfo(b.getBookId());
+            assertTrue(bInfo.hasCover, "Sách #" + b.getBookId() + " (" + b.getTitle() + ") phải có ảnh bìa PNG");
+            assertTrue(bInfo.coverSize > 500, "Ảnh bìa sách #" + b.getBookId() + " không được rỗng");
+        }
+
+        // Kiểm tra định dạng PNG chuẩn (magic bytes 89 50 4E 47) cho sách trải dài các thể loại (#101, #150, #205)
+        for (int sampleId : new int[]{101, 150, 205}) {
+            byte[] pngBytes = Files.readAllBytes(FileStorageService.findAssetFile(sampleId, "COVER").toPath());
+            assertTrue(pngBytes.length > 8);
+            assertEquals((byte) 0x89, pngBytes[0]);
+            assertEquals((byte) 'P', pngBytes[1]);
+            assertEquals((byte) 'N', pngBytes[2]);
+            assertEquals((byte) 'G', pngBytes[3]);
+        }
 
         byte[] pdfBytes = Files.readAllBytes(FileStorageService.findAssetFile(101, "EBOOK").toPath());
         String head = new String(pdfBytes, 0, Math.min(8, pdfBytes.length), StandardCharsets.ISO_8859_1);

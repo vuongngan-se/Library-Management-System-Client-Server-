@@ -116,9 +116,9 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
       - **`USER` (Độc giả)**: Tự động nhận các sự kiện đồng bộ thời gian thực (`SYNC_BOOKS`, `SYNC_FINES`, `SYNC_RESERVATIONS`, `SYNC_READERS`) để cập nhật kho sách/trạng thái thanh toán QR tức thì, đồng thời lọc bỏ hoàn toàn tin nhắn chat nội bộ của nhân viên.
 
 13. **Truyền Tải Tệp Tin Nhị Phân Qua TCP Socket (Chunked File Streaming - E-Book PDF & Ảnh Bìa Sách)**:
-    - **Quản lý lưu trữ tập trung (`FileStorageService`)**: Lưu trữ ảnh bìa sách (`covers/`) và bản đọc thử E-Book PDF (`ebooks/`) tại thư mục `library_files/` trên Server; tự động khởi tạo bộ ảnh bìa PNG và tài liệu PDF 1.4 mẫu nhiều trang cho các đầu sách mặc định.
+    - **Quản lý lưu trữ tập trung (`FileStorageService`)**: Lưu trữ ảnh bìa sách (`covers/`) và bản đọc thử E-Book PDF (`ebooks/`) tại thư mục `library_files/` trên Server; tự động khởi tạo ảnh bìa PNG chuyên biệt (`300×420`, thiết kế theo **15 bảng màu thể loại**) cho **toàn bộ 105+ đầu sách** (và tự động tạo bìa khi thêm đầu sách mới) cùng E-Book PDF mẫu nhiều trang trên cả 15 thể loại.
     - **Giao thức Streaming phân mảnh (`UPLOAD_FILE_INIT`, `UPLOAD_FILE_CHUNK`, `UPLOAD_FILE_COMPLETE`, `DOWNLOAD_FILE_INIT`, `DOWNLOAD_FILE_CHUNK`, `GET_BOOK_ASSETS_INFO`)**: Chia nhỏ tệp tin thành các chunk (`2 KB` - `32 KB` theo kích thước tệp), truyền tải an toàn qua kênh TCP Socket có hỗ trợ mã hóa **AES-256**, được ghi nhận trực quan trên **Mini-Wireshark (`PacketInspector`)** và miễn đếm ngưỡng giới hạn DoS 15 req/s cho các chunk đã xác thực.
-    - **Hiển thị trực quan trên JavaFX & Mobile Web Portal**: Thanh tiến trình (`ProgressBar`) cùng tốc độ truyền thực tế (`KB/s`) ngay trên giao diện, đồng thời cấp phát trực tiếp ảnh bìa và E-Book PDF qua HTTP `/api/books/cover` & `/api/books/ebook` trên Cổng Web Di Động.
+    - **Hiển thị trực quan trên JavaFX & Mobile Web Portal**: Thanh tiến trình (`ProgressBar`) cùng tốc độ truyền thực tế (`KB/s`) ngay trên giao diện, hỗ trợ nhấn vào ảnh bìa thu nhỏ để **phóng to xem chi tiết**, đồng thời cấp phát trực tiếp ảnh bìa và E-Book PDF qua HTTP `/api/books/cover` & `/api/books/ebook` trên Cổng Web Di Động.
 
 ---
 
@@ -389,8 +389,8 @@ Dưới đây là 7 kịch bản demo mẫu thể hiện trọn vẹn toàn bộ
 
 ### Kịch bản 10: Truyền Tải Ảnh Bìa Sách & E-Book PDF Qua TCP Socket (Chunked File Streaming)
 * **Thao tác**:
-  1. Đăng nhập tài khoản `admin` hoặc `staff` vào tab **"📚 Quản lý Sách"**, chọn một đầu sách (ví dụ `#101 - Lập trình Java Socket & Mạng máy tính`). Quan sát khung **Tài nguyên Số qua Socket** tự động tải ảnh bìa PNG và hiển thị trạng thái tệp E-Book PDF.
-  2. Thử nhấn **"⬆ Up Ảnh Bìa"** hoặc **"⬆ Up E-Book PDF"** để chọn một tệp ảnh/PDF từ máy tính. Quan sát thanh `ProgressBar` và thông số tốc độ truyền (`KB/s`) cập nhật theo từng chunk.
+  1. Đăng nhập tài khoản `admin` hoặc `staff` vào tab **"📚 Quản lý Sách"**, chọn bất kỳ đầu sách nào trong **105+ sách**. Quan sát khung **Kho Tài Nguyên Socket** tự động tải ảnh bìa PNG qua Socket và nhấn thẳng vào ảnh bìa nhỏ để mở hộp thoại **phóng to xem chi tiết**.
+  2. Thử nhấn **"🖼️ Up Bìa"** hoặc **"📤 Up E-Book"** để chọn một tệp ảnh/PDF từ máy tính. Quan sát thanh `ProgressBar` và thông số tốc độ truyền (`KB/s`) cập nhật theo từng chunk.
   3. Đăng nhập ở một Client thứ hai bằng tài khoản Độc giả (`USER`) hoặc xem trên **Mobile Web Portal (`8080`)**: vào **"📚 Danh mục Sách"** hoặc **"📖 Sách Của Tôi"**, nhấn **"📥 Tải E-Book"** để tải tệp PDF về máy qua TCP Socket (hoặc nhấn **"📥 Đọc E-Book PDF"** trên trình duyệt điện thoại).
 * **Hiện tượng**:
   - Client tự động chia nhỏ tệp thành các chunk (`2 KB` - `32 KB`), gửi qua các lệnh `UPLOAD_FILE_INIT` ➔ `UPLOAD_FILE_CHUNK` ➔ `UPLOAD_FILE_COMPLETE`.
