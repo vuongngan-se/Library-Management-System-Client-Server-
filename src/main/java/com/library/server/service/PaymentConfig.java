@@ -2,8 +2,15 @@ package com.library.server.service;
 
 import com.library.common.protocol.VietQRUtils;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.Map;
+import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -12,10 +19,59 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class PaymentConfig {
 
-    private static volatile String bankBin = "970422"; // MB Bank mặc định
-    private static volatile String bankName = "MB Bank (Quân đội)";
-    private static volatile String accountNo = "0388889999";
-    private static volatile String accountName = "THU VIEN SMARTLIB VKU";
+    private static final String CONFIG_FILE = "payment.properties";
+    private static volatile boolean persistenceEnabled = true;
+
+    private static volatile String bankBin = "970436"; // Vietcombank (VCB) mặc định
+    private static volatile String bankName = "Vietcombank (VCB)";
+    private static volatile String accountNo = "1037124080";
+    private static volatile String accountName = "VUONG LE BAO NGAN";
+
+    static {
+        loadFromFile();
+    }
+
+    static void setPersistenceEnabledForTest(boolean enabled) {
+        persistenceEnabled = enabled;
+    }
+
+    private static synchronized void loadFromFile() {
+        File file = new File(CONFIG_FILE);
+        if (!file.exists() || !file.isFile()) return;
+        try (InputStreamReader reader = new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8)) {
+            Properties props = new Properties();
+            props.load(reader);
+            String bin = props.getProperty("bankBin", "").trim();
+            String acc = props.getProperty("accountNo", "").trim();
+            String name = props.getProperty("accountName", "").trim();
+            if (!bin.isEmpty()) {
+                bankBin = bin;
+                bankName = VietQRUtils.getBankNameByBin(bin);
+            }
+            if (!acc.isEmpty()) {
+                accountNo = acc;
+            }
+            if (!name.isEmpty()) {
+                accountName = VietQRUtils.sanitizeAscii(name, 60).toUpperCase();
+            }
+        } catch (Exception e) {
+            System.err.println("[PaymentConfig] Không thể đọc " + CONFIG_FILE + ": " + e.getMessage());
+        }
+    }
+
+    private static synchronized void saveToFile() {
+        if (!persistenceEnabled) return;
+        try (OutputStreamWriter writer = new OutputStreamWriter(new FileOutputStream(CONFIG_FILE), StandardCharsets.UTF_8)) {
+            Properties props = new Properties();
+            props.setProperty("bankBin", bankBin);
+            props.setProperty("bankName", bankName);
+            props.setProperty("accountNo", accountNo);
+            props.setProperty("accountName", accountName);
+            props.store(writer, "SmartLib VietQR Payment Account Config");
+        } catch (Exception e) {
+            System.err.println("[PaymentConfig] Không thể lưu " + CONFIG_FILE + ": " + e.getMessage());
+        }
+    }
 
     /**
      * Lưu thông tin phiên giao dịch thanh toán QR theo fineId.
@@ -65,6 +121,7 @@ public class PaymentConfig {
         if (newAccountName != null && !newAccountName.trim().isEmpty()) {
             accountName = VietQRUtils.sanitizeAscii(newAccountName, 60).toUpperCase();
         }
+        saveToFile();
     }
 
     /**

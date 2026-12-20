@@ -596,6 +596,7 @@ public class LibraryServiceTest {
     @Test
     @DisplayName("Test QR Payment Protocol Lifecycle & Bank Account Config")
     public void testQrPaymentLifecycleAndConfig() {
+        PaymentConfig.setPersistenceEnabledForTest(false);
         // 1. Lấy cấu hình tài khoản ngân hàng mặc định
         Response getCfgRes = service.handleRequest(new Request("GET_PAYMENT_CONFIG", null));
         assertEquals("SUCCESS", getCfgRes.getStatus());
@@ -604,16 +605,20 @@ public class LibraryServiceTest {
         String origAcc = origCfg.get("accountNo").toString();
         String origName = origCfg.get("accountName").toString();
 
+        assertEquals("970436", origBin);
+        assertEquals("1037124080", origAcc);
+        assertEquals("VUONG LE BAO NGAN", origName);
+
         try {
             // 2. Cập nhật cấu hình ngân hàng mới
             Map<String, Object> newCfg = new HashMap<>();
-            newCfg.put("bankBin", "970436");
+            newCfg.put("bankBin", "970422");
             newCfg.put("accountNo", "1029384756");
             newCfg.put("accountName", "NGUYEN VAN TEST");
             Response setCfgRes = service.handleRequest(new Request("SET_PAYMENT_CONFIG", newCfg));
             assertEquals("SUCCESS", setCfgRes.getStatus());
             Map<?, ?> savedCfg = (Map<?, ?>) setCfgRes.getData();
-            assertEquals("970436", savedCfg.get("bankBin"));
+            assertEquals("970422", savedCfg.get("bankBin"));
             assertEquals("1029384756", savedCfg.get("accountNo"));
 
             // 3. Tạo phiếu phạt test độc lập
@@ -660,6 +665,7 @@ public class LibraryServiceTest {
             restore.put("accountNo", origAcc);
             restore.put("accountName", origName);
             service.handleRequest(new Request("SET_PAYMENT_CONFIG", restore));
+            PaymentConfig.setPersistenceEnabledForTest(true);
         }
     }
 }

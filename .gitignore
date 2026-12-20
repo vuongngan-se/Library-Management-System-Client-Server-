@@ -11,7 +11,8 @@ target/
 .project
 .classpath
 
-# Secret API Keys (Chống lộ API Key lên GitHub)
+# Secret API Keys & Local Config
 gemini.key
 gemeni.key
 *.key
+payment.properties
