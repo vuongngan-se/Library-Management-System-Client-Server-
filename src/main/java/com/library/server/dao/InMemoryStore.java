@@ -957,6 +957,72 @@ public class InMemoryStore {
         return new ArrayList<>(fines.values());
     }
 
+    public static Fine findFineById(int fineId) {
+        if (!DatabaseConfig.isInMemoryMode()) {
+            try (Connection conn = DatabaseConfig.getConnection()) {
+                if (conn != null) {
+                    String sql = "SELECT f.*, b.reader_id, r.full_name AS reader_name " +
+                            "FROM fines f " +
+                            "LEFT JOIN borrowings b ON f.borrowing_id = b.borrowing_id " +
+                            "LEFT JOIN readers r ON b.reader_id = r.reader_id " +
+                            "WHERE f.fine_id = ?";
+                    PreparedStatement ps = conn.prepareStatement(sql);
+                    ps.setInt(1, fineId);
+                    ResultSet rs = ps.executeQuery();
+                    if (rs.next()) {
+                        Fine f = new Fine(
+                                rs.getInt("fine_id"),
+                                rs.getInt("borrowing_id"),
+                                rs.getDouble("amount"),
+                                rs.getString("status"),
+                                rs.getString("reason"),
+                                rs.getString("created_at")
+                        );
+                        f.setReaderId(rs.getInt("reader_id"));
+                        f.setReaderName(rs.getString("reader_name"));
+                        return f;
+                    }
+                }
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+        }
+        return fines.get(fineId);
+    }
+
+    public static Fine findOrCreateUnpaidFineByBorrowingId(int borrowingId) {
+        for (Fine f : getAllFines()) {
+            if (f.getBorrowingId() == borrowingId && !"PAID".equalsIgnoreCase(f.getStatus())) {
+                return f;
+            }
+        }
+        Borrowing b = findBorrowingById(borrowingId);
+        if (b == null) return null;
+
+        double amount = b.getFineAmount();
+        String reason = "Tiền phạt phiếu mượn #" + borrowingId;
+        if (amount <= 0 && b.getDueDate() != null && !"RETURNED".equalsIgnoreCase(b.getStatus())) {
+            try {
+                java.time.LocalDate due = java.time.LocalDate.parse(b.getDueDate());
+                java.time.LocalDate now = java.time.LocalDate.now();
+                if (now.isAfter(due)) {
+                    long overdueDays = java.time.temporal.ChronoUnit.DAYS.between(due, now);
+                    if (overdueDays > 0) {
+                        amount = overdueDays * 5000.0;
+                        reason = "Trễ hạn " + overdueDays + " ngày (Phiếu mượn #" + borrowingId + ")";
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        if (amount <= 0) {
+            return null;
+        }
+        Fine created = new Fine(0, borrowingId, amount, "UNPAID", reason, null);
+        saveFine(created);
+        b.setFineAmount(amount);
+        return created;
+    }
+
     public static boolean saveFine(Fine fine) {
         if (!DatabaseConfig.isInMemoryMode()) {
             try (Connection conn = DatabaseConfig.getConnection()) {

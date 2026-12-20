@@ -3,9 +3,13 @@ package com.library.server.net;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.library.common.model.Book;
 import com.library.common.model.Borrowing;
+import com.library.common.model.ChatMessage;
+import com.library.common.model.Fine;
 import com.library.common.model.Reader;
 import com.library.common.protocol.NetworkUtils;
+import com.library.common.protocol.VietQRUtils;
 import com.library.server.dao.InMemoryStore;
+import com.library.server.service.PaymentConfig;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
@@ -39,10 +43,13 @@ public class EmbeddedHttpServer {
 
             // Đăng ký các Web Handlers
             server.createContext("/", new RootWebHandler());
+            server.createContext("/pay", new PayFineWebHandler());
             server.createContext("/api/stats", new StatsApiHandler());
             server.createContext("/api/books", new BooksApiHandler());
             server.createContext("/api/sessions", new SessionsApiHandler());
             server.createContext("/api/ai-chat", new AiChatApiHandler());
+            server.createContext("/api/fines/status", new FineStatusApiHandler());
+            server.createContext("/api/fines/pay", new PayFineApiHandler());
 
             server.start();
             running = true;
@@ -245,6 +252,196 @@ public class EmbeddedHttpServer {
         }
     }
 
+    /**
+     * Trang Web Di Động Thanh Toán Tiền Phạt qua QR (/pay?fineId=...&token=...)
+     */
+    private static class PayFineWebHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            Map<String, String> params = parseQueryParams(exchange.getRequestURI().getQuery());
+            int fineId = parseIntSafe(params.get("fineId"));
+            String token = params.getOrDefault("token", "");
+
+            Fine fine = fineId > 0 ? InMemoryStore.findFineById(fineId) : null;
+            if (fine == null) {
+                String notFoundHtml = "<!DOCTYPE html><html lang='vi'><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width,initial-scale=1.0'><title>Không tìm thấy hóa đơn</title></head>" +
+                        "<body style='font-family:sans-serif;background:#f1f5f9;padding:30px;text-align:center;'>" +
+                        "<div style='max-width:420px;margin:40px auto;background:white;padding:24px;border-radius:16px;box-shadow:0 4px 12px rgba(0,0,0,0.08);'>" +
+                        "<div style='font-size:42px;margin-bottom:10px;'>🔍</div>" +
+                        "<h2 style='color:#0f172a;margin-bottom:8px;'>Không tìm thấy phiếu phạt</h2>" +
+                        "<p style='color:#64748b;font-size:14px;margin-bottom:18px;'>Mã phiếu phạt #" + fineId + " không tồn tại trong hệ thống.</p>" +
+                        "<a href='/' style='display:inline-block;background:#2563eb;color:white;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:bold;'>Về trang chủ Mobile Portal</a>" +
+                        "</div></body></html>";
+                sendResponse(exchange, 404, "text/html; charset=UTF-8", notFoundHtml);
+                return;
+            }
+
+            if (!PaymentConfig.isValidToken(fineId, token)) {
+                String invalidHtml = "<!DOCTYPE html><html lang='vi'><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width,initial-scale=1.0'><title>Phiên thanh toán không hợp lệ</title></head>" +
+                        "<body style='font-family:sans-serif;background:#f1f5f9;padding:30px;text-align:center;'>" +
+                        "<div style='max-width:420px;margin:40px auto;background:white;padding:24px;border-radius:16px;box-shadow:0 4px 12px rgba(0,0,0,0.08);'>" +
+                        "<div style='font-size:42px;margin-bottom:10px;'>⚠️</div>" +
+                        "<h2 style='color:#b91c1c;margin-bottom:8px;'>Mã QR đã hết hạn</h2>" +
+                        "<p style='color:#64748b;font-size:14px;'>Token giao dịch không khớp. Vui lòng tạo lại mã QR mới trên ứng dụng.</p>" +
+                        "</div></body></html>";
+                sendResponse(exchange, 403, "text/html; charset=UTF-8", invalidHtml);
+                return;
+            }
+
+            String html = generateMobilePaymentHtml(fine, token);
+            sendResponse(exchange, 200, "text/html; charset=UTF-8", html);
+        }
+    }
+
+    /**
+     * REST API kiểm tra trạng thái thanh toán của phiếu phạt (/api/fines/status?fineId=...)
+     */
+    private static class FineStatusApiHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            exchange.getResponseHeaders().add("Access-Control-Allow-Origin", "*");
+            Map<String, String> params = parseQueryParams(exchange.getRequestURI().getQuery());
+            int fineId = parseIntSafe(params.get("fineId"));
+            Fine fine = fineId > 0 ? InMemoryStore.findFineById(fineId) : null;
+            if (fine == null) {
+                Map<String, Object> err = new HashMap<>();
+                err.put("status", "ERROR");
+                err.put("message", "Không tìm thấy phiếu phạt #" + fineId);
+                sendResponse(exchange, 404, "application/json; charset=UTF-8", mapper.writeValueAsString(err));
+                return;
+            }
+
+            PaymentConfig.QrPaymentSession session = PaymentConfig.getSession(fineId);
+            Map<String, Object> res = new HashMap<>();
+            res.put("status", "SUCCESS");
+            res.put("fineId", fine.getFineId());
+            res.put("paymentStatus", fine.getStatus());
+            res.put("amount", fine.getAmount());
+            res.put("readerName", fine.getReaderName());
+            res.put("reason", fine.getReason());
+            res.put("txRef", session != null ? session.txRef : "");
+            res.put("paymentMethod", session != null && session.paymentMethod != null ? session.paymentMethod : "");
+            res.put("paidAt", session != null && session.paidAt != null ? session.paidAt : "");
+
+            sendResponse(exchange, 200, "application/json; charset=UTF-8", mapper.writeValueAsString(res));
+        }
+    }
+
+    /**
+     * REST API xác nhận thanh toán phiếu phạt từ điện thoại (/api/fines/pay)
+     */
+    private static class PayFineApiHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            exchange.getResponseHeaders().add("Access-Control-Allow-Origin", "*");
+            exchange.getResponseHeaders().add("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+            exchange.getResponseHeaders().add("Access-Control-Allow-Headers", "Content-Type");
+
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                sendResponse(exchange, 204, "application/json; charset=UTF-8", "");
+                return;
+            }
+
+            Map<String, String> params = parseQueryParams(exchange.getRequestURI().getQuery());
+            int fineId = parseIntSafe(params.get("fineId"));
+            String token = params.getOrDefault("token", "");
+            String method = params.getOrDefault("method", "QR_MOBILE");
+
+            if ("POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                try {
+                    String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8).trim();
+                    if (body.startsWith("{")) {
+                        Map<?, ?> map = mapper.readValue(body, Map.class);
+                        if (map.get("fineId") != null) fineId = parseIntSafe(map.get("fineId").toString());
+                        if (map.get("token") != null) token = map.get("token").toString();
+                        if (map.get("method") != null) method = map.get("method").toString();
+                    }
+                } catch (Exception ignored) {}
+            }
+
+            Fine fine = fineId > 0 ? InMemoryStore.findFineById(fineId) : null;
+            if (fine == null) {
+                Map<String, Object> err = new HashMap<>();
+                err.put("status", "ERROR");
+                err.put("message", "Không tìm thấy phiếu phạt #" + fineId);
+                sendResponse(exchange, 404, "application/json; charset=UTF-8", mapper.writeValueAsString(err));
+                return;
+            }
+
+            if (!PaymentConfig.isValidToken(fineId, token)) {
+                Map<String, Object> err = new HashMap<>();
+                err.put("status", "ERROR");
+                err.put("message", "Token giao dịch không hợp lệ.");
+                sendResponse(exchange, 403, "application/json; charset=UTF-8", mapper.writeValueAsString(err));
+                return;
+            }
+
+            boolean alreadyPaid = "PAID".equalsIgnoreCase(fine.getStatus());
+            if (!alreadyPaid) {
+                InMemoryStore.payFine(fineId);
+                PaymentConfig.markSessionPaid(fineId, method);
+                ChatManager.broadcast(new ChatMessage(
+                        "SYSTEM",
+                        "Hệ thống",
+                        "SYSTEM",
+                        "💳 [QR Pay] Phiếu phạt #" + fineId + " (" + String.format("%,.0f VNĐ", fine.getAmount()) + ") vừa được thanh toán qua Mã QR!",
+                        "SYNC_FINES"
+                ));
+                System.out.println("[HTTP QR Pay] Phiếu phạt #" + fineId + " đã được thanh toán qua " + method);
+            }
+
+            PaymentConfig.QrPaymentSession session = PaymentConfig.getSession(fineId);
+            Map<String, Object> res = new HashMap<>();
+            res.put("status", "SUCCESS");
+            res.put("message", alreadyPaid ? "Phiếu phạt đã được thanh toán trước đó." : "Thanh toán QR thành công!");
+            res.put("fineId", fineId);
+            res.put("paymentStatus", "PAID");
+            res.put("alreadyPaid", alreadyPaid);
+            res.put("txRef", session != null ? session.txRef : ("SLPAY-" + fineId));
+            res.put("paidAt", session != null && session.paidAt != null ? session.paidAt : LocalDate.now().toString());
+            res.put("paymentMethod", session != null && session.paymentMethod != null ? session.paymentMethod : method);
+
+            sendResponse(exchange, 200, "application/json; charset=UTF-8", mapper.writeValueAsString(res));
+        }
+    }
+
+    private static Map<String, String> parseQueryParams(String query) {
+        Map<String, String> map = new HashMap<>();
+        if (query == null || query.isEmpty()) return map;
+        for (String param : query.split("&")) {
+            int idx = param.indexOf('=');
+            if (idx > 0) {
+                String k = param.substring(0, idx);
+                String v = param.substring(idx + 1);
+                try {
+                    map.put(
+                            java.net.URLDecoder.decode(k, StandardCharsets.UTF_8),
+                            java.net.URLDecoder.decode(v, StandardCharsets.UTF_8)
+                    );
+                } catch (Exception ignored) {}
+            }
+        }
+        return map;
+    }
+
+    private static int parseIntSafe(String raw) {
+        if (raw == null) return 0;
+        try {
+            return Integer.parseInt(raw.trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private static String escapeHtml(String s) {
+        if (s == null) return "";
+        return s.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;");
+    }
+
     private static void sendResponse(HttpExchange exchange, int statusCode, String contentType, String body) throws IOException {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", contentType);
@@ -314,6 +511,14 @@ public class EmbeddedHttpServer {
                 "        <button onclick=\"askAiWeb()\" style=\"background: #4f46e5; color: white; border: none; border-radius: 8px; padding: 10px 14px; font-weight: bold; cursor: pointer; font-size: 13px;\">Hỏi AI 🚀</button>\n" +
                 "      </div>\n" +
                 "      <div id=\"aiWebResult\" style=\"margin-top: 10px; font-size: 13px; color: #1e293b; background: #f8fafc; border-radius: 8px; padding: 10px 14px; display: none; white-space: pre-line; border: 1px solid #e2e8f0; line-height: 1.5;\"></div>\n" +
+                "    </div>\n" +
+                "    <div style=\"background: white; border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); border-left: 4px solid #10b981;\">\n" +
+                "      <div style=\"font-size: 15px; font-weight: bold; color: #065f46; margin-bottom: 4px;\">💳 Cổng Thanh Toán Tiền Phạt QR Pay</div>\n" +
+                "      <div style=\"font-size: 12px; color: #64748b; margin-bottom: 10px;\">Nhập Mã phiếu phạt (ví dụ: 6) để mở hóa đơn &amp; thanh toán chuyển khoản VietQR ngay:</div>\n" +
+                "      <div style=\"display: flex; gap: 8px;\">\n" +
+                "        <input type=\"number\" id=\"txtFineIdPay\" placeholder=\"Nhập mã phiếu phạt (VD: 1, 2, 6)...\" onkeydown=\"if(event.key==='Enter') goPayFine()\" style=\"flex: 1; padding: 10px 14px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px; outline: none;\">\n" +
+                "        <button onclick=\"goPayFine()\" style=\"background: #10b981; color: white; border: none; border-radius: 8px; padding: 10px 14px; font-weight: bold; cursor: pointer; font-size: 13px;\">Mở QR Pay 💳</button>\n" +
+                "      </div>\n" +
                 "    </div>\n" +
                 "    <div class=\"search-box\">\n" +
                 "      <input type=\"text\" id=\"txtSearch\" placeholder=\"🔍 Nhập tên sách, tác giả hoặc thể loại...\" oninput=\"filterBooks()\">\n" +
@@ -386,9 +591,153 @@ public class EmbeddedHttpServer {
                 "        resEl.innerText = 'Lỗi kết nối tới AI API: ' + e;\n" +
                 "      }\n" +
                 "    }\n" +
+                "    function goPayFine() {\n" +
+                "      const id = document.getElementById('txtFineIdPay').value.trim();\n" +
+                "      if(!id || parseInt(id) <= 0) { alert('Vui lòng nhập mã phiếu phạt hợp lệ!'); return; }\n" +
+                "      window.location.href = '/pay?fineId=' + encodeURIComponent(id);\n" +
+                "    }\n" +
                 "    loadStats();\n" +
                 "    loadBooks();\n" +
                 "    setInterval(loadStats, 5000);\n" +
+                "  </script>\n" +
+                "</body>\n" +
+                "</html>";
+    }
+
+    /**
+     * Sinh giao diện Web Thanh toán QR Code Di Động (/pay?fineId=...)
+     */
+    private static String generateMobilePaymentHtml(Fine fine, String token) {
+        String readerName = fine.getReaderName();
+        if ((readerName == null || readerName.trim().isEmpty()) && fine.getBorrowingId() > 0) {
+            Borrowing b = InMemoryStore.findBorrowingById(fine.getBorrowingId());
+            if (b != null && b.getReaderName() != null) readerName = b.getReaderName();
+        }
+        if (readerName == null || readerName.trim().isEmpty()) readerName = "Độc giả thư viện";
+
+        String reason = fine.getReason() != null ? fine.getReason() : ("Phí phạt phiếu mượn #" + fine.getBorrowingId());
+        long amountVnd = Math.round(fine.getAmount());
+        String formattedAmount = String.format("%,d VNĐ", amountVnd);
+        boolean isPaid = "PAID".equalsIgnoreCase(fine.getStatus());
+
+        String transferContent = "SMARTLIB PHAT " + fine.getFineId();
+        String vietQrPayload = VietQRUtils.buildVietQRPayload(
+                PaymentConfig.getBankBin(),
+                PaymentConfig.getAccountNo(),
+                amountVnd,
+                transferContent
+        );
+        String vietQrSvg = VietQRUtils.generateQrSvg(vietQrPayload, 190);
+        PaymentConfig.QrPaymentSession session = PaymentConfig.getSession(fine.getFineId());
+        String txRef = session != null ? session.txRef : ("SLPAY-" + fine.getFineId());
+        String paidAt = session != null && session.paidAt != null ? session.paidAt : LocalDate.now().toString();
+
+        return "<!DOCTYPE html>\n" +
+                "<html lang=\"vi\">\n" +
+                "<head>\n" +
+                "  <meta charset=\"UTF-8\">\n" +
+                "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n" +
+                "  <title>SmartLib QR Pay - Thanh toán Phiếu phạt #" + fine.getFineId() + "</title>\n" +
+                "  <style>\n" +
+                "    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }\n" +
+                "    body { background: linear-gradient(160deg, #eff6ff 0%, #f1f5f9 100%); color: #0f172a; min-height: 100vh; padding: 16px; }\n" +
+                "    .card { max-width: 440px; margin: 12px auto; background: white; border-radius: 20px; overflow: hidden; box-shadow: 0 12px 30px rgba(15,23,42,0.1); }\n" +
+                "    .top { background: linear-gradient(135deg, #1d4ed8 0%, #4338ca 100%); color: white; padding: 22px 20px; text-align: center; }\n" +
+                "    .top.paid { background: linear-gradient(135deg, #059669 0%, #10b981 100%); }\n" +
+                "    .top h1 { font-size: 19px; margin-bottom: 4px; }\n" +
+                "    .top p { font-size: 12px; opacity: 0.9; }\n" +
+                "    .body { padding: 20px; }\n" +
+                "    .amount-box { background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 14px; padding: 16px; text-align: center; margin-bottom: 16px; }\n" +
+                "    .amount-lbl { font-size: 12px; color: #64748b; text-transform: uppercase; font-weight: 600; }\n" +
+                "    .amount-val { font-size: 30px; font-weight: 800; color: #dc2626; margin: 4px 0; }\n" +
+                "    .amount-val.paid { color: #059669; }\n" +
+                "    .status-pill { display: inline-block; padding: 4px 12px; border-radius: 20px; font-size: 12px; font-weight: 700; }\n" +
+                "    .pill-unpaid { background: #fef3c7; color: #b45309; }\n" +
+                "    .pill-paid { background: #dcfce7; color: #166534; }\n" +
+                "    .info-row { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid #f1f5f9; font-size: 13px; }\n" +
+                "    .info-k { color: #64748b; flex-shrink: 0; }\n" +
+                "    .info-v { font-weight: 600; color: #0f172a; text-align: right; word-break: break-word; }\n" +
+                "    .qr-section { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 14px; padding: 14px; margin: 16px 0; text-align: center; }\n" +
+                "    .qr-title { font-size: 13px; font-weight: 700; color: #1e293b; margin-bottom: 8px; }\n" +
+                "    .qr-wrap { display: inline-block; background: white; padding: 8px; border-radius: 12px; border: 1px solid #e2e8f0; }\n" +
+                "    .bank-box { text-align: left; margin-top: 10px; font-size: 12px; color: #334155; background: white; padding: 10px 12px; border-radius: 10px; border: 1px solid #e2e8f0; }\n" +
+                "    .btn-pay { width: 100%; padding: 15px; border: none; border-radius: 12px; background: linear-gradient(135deg, #059669 0%, #10b981 100%); color: white; font-size: 16px; font-weight: 700; cursor: pointer; box-shadow: 0 6px 16px rgba(16,185,129,0.3); margin-top: 6px; }\n" +
+                "    .btn-pay:disabled { background: #94a3b8; cursor: not-allowed; box-shadow: none; }\n" +
+                "    .receipt { text-align: center; padding: 14px 8px; }\n" +
+                "    .back-link { display: block; text-align: center; margin-top: 14px; color: #475569; font-size: 13px; text-decoration: none; font-weight: 600; }\n" +
+                "  </style>\n" +
+                "</head>\n" +
+                "<body>\n" +
+                "  <div class=\"card\">\n" +
+                "    <div class=\"top " + (isPaid ? "paid" : "") + "\" id=\"payHeader\">\n" +
+                "      <h1>💳 SMARTLIB QR PAY</h1>\n" +
+                "      <p>Cổng Thanh Toán Trực Tuyến • HTTP &amp; TCP Socket Sync</p>\n" +
+                "    </div>\n" +
+                "    <div class=\"body\">\n" +
+                "      <div class=\"amount-box\">\n" +
+                "        <div class=\"amount-lbl\">Số tiền cần thanh toán</div>\n" +
+                "        <div class=\"amount-val " + (isPaid ? "paid" : "") + "\" id=\"lblAmount\">" + escapeHtml(formattedAmount) + "</div>\n" +
+                "        <span class=\"status-pill " + (isPaid ? "pill-paid" : "pill-unpaid") + "\" id=\"lblStatusPill\">" + (isPaid ? "✅ ĐÃ THANH TOÁN" : "⏳ CHỜ THANH TOÁN") + "</span>\n" +
+                "      </div>\n" +
+                "      <div class=\"info-row\"><span class=\"info-k\">Mã phiếu phạt</span><span class=\"info-v\">#" + fine.getFineId() + " (Phiếu mượn #" + fine.getBorrowingId() + ")</span></div>\n" +
+                "      <div class=\"info-row\"><span class=\"info-k\">Độc giả</span><span class=\"info-v\">" + escapeHtml(readerName) + "</span></div>\n" +
+                "      <div class=\"info-row\"><span class=\"info-k\">Lý do</span><span class=\"info-v\">" + escapeHtml(reason) + "</span></div>\n" +
+                "      <div class=\"info-row\"><span class=\"info-k\">Mã giao dịch</span><span class=\"info-v\" id=\"lblTxRef\">" + escapeHtml(txRef) + "</span></div>\n" +
+                "      <div id=\"unpaidSection\" style=\"display:" + (isPaid ? "none" : "block") + ";\">\n" +
+                "        <div class=\"qr-section\">\n" +
+                "          <div class=\"qr-title\">🏦 Chuyển khoản nhanh VietQR (NAPAS 24/7)</div>\n" +
+                "          <div class=\"qr-wrap\">" + vietQrSvg + "</div>\n" +
+                "          <div class=\"bank-box\">\n" +
+                "            <div><b>Ngân hàng:</b> " + escapeHtml(PaymentConfig.getBankName()) + "</div>\n" +
+                "            <div><b>Số tài khoản:</b> " + escapeHtml(PaymentConfig.getAccountNo()) + "</div>\n" +
+                "            <div><b>Chủ tài khoản:</b> " + escapeHtml(PaymentConfig.getAccountName()) + "</div>\n" +
+                "            <div><b>Nội dung CK:</b> " + escapeHtml(transferContent) + "</div>\n" +
+                "          </div>\n" +
+                "        </div>\n" +
+                "        <button class=\"btn-pay\" id=\"btnConfirmPay\" onclick=\"confirmPayment()\">✅ XÁC NHẬN THANH TOÁN NGAY</button>\n" +
+                "      </div>\n" +
+                "      <div id=\"paidSection\" class=\"receipt\" style=\"display:" + (isPaid ? "block" : "none") + ";\">\n" +
+                "        <div style=\"font-size:48px; margin-bottom:8px;\">🎉</div>\n" +
+                "        <h3 style=\"color:#059669; margin-bottom:6px;\">Thanh toán hoàn tất!</h3>\n" +
+                "        <p style=\"font-size:13px; color:#475569; line-height:1.5;\">Hệ thống đã ghi nhận thanh toán và đồng bộ trạng thái <b>PAID</b> về máy chủ thư viện theo thời gian thực.</p>\n" +
+                "        <div style=\"margin-top:10px; font-size:12px; color:#64748b;\">Thời gian: <span id=\"lblPaidAt\">" + escapeHtml(paidAt) + "</span></div>\n" +
+                "      </div>\n" +
+                "      <a href=\"/\" class=\"back-link\">← Quay lại SmartLib Mobile Portal</a>\n" +
+                "    </div>\n" +
+                "  </div>\n" +
+                "  <script>\n" +
+                "    async function confirmPayment() {\n" +
+                "      const btn = document.getElementById('btnConfirmPay');\n" +
+                "      btn.disabled = true;\n" +
+                "      btn.innerText = '⏳ Đang xử lý giao dịch...';\n" +
+                "      try {\n" +
+                "        const res = await fetch('/api/fines/pay', {\n" +
+                "          method: 'POST',\n" +
+                "          headers: { 'Content-Type': 'application/json' },\n" +
+                "          body: JSON.stringify({ fineId: " + fine.getFineId() + ", token: '" + escapeHtml(token) + "', method: 'QR_MOBILE' })\n" +
+                "        });\n" +
+                "        const data = await res.json();\n" +
+                "        if (data.status === 'SUCCESS') {\n" +
+                "          document.getElementById('payHeader').className = 'top paid';\n" +
+                "          document.getElementById('lblAmount').className = 'amount-val paid';\n" +
+                "          const pill = document.getElementById('lblStatusPill');\n" +
+                "          pill.className = 'status-pill pill-paid';\n" +
+                "          pill.innerText = '✅ ĐÃ THANH TOÁN';\n" +
+                "          document.getElementById('unpaidSection').style.display = 'none';\n" +
+                "          document.getElementById('paidSection').style.display = 'block';\n" +
+                "          if (data.txRef) document.getElementById('lblTxRef').innerText = data.txRef;\n" +
+                "          if (data.paidAt) document.getElementById('lblPaidAt').innerText = data.paidAt;\n" +
+                "        } else {\n" +
+                "          alert('Lỗi: ' + (data.message || 'Không thể thanh toán'));\n" +
+                "          btn.disabled = false;\n" +
+                "          btn.innerText = '✅ XÁC NHẬN THANH TOÁN NGAY';\n" +
+                "        }\n" +
+                "      } catch (e) {\n" +
+                "        alert('Lỗi kết nối tới máy chủ: ' + e);\n" +
+                "        btn.disabled = false;\n" +
+                "        btn.innerText = '✅ XÁC NHẬN THANH TOÁN NGAY';\n" +
+                "      }\n" +
+                "    }\n" +
                 "  </script>\n" +
                 "</body>\n" +
                 "</html>";

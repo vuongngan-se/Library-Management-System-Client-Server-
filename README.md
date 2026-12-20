@@ -80,13 +80,13 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
        - Khi *Tắt (Plaintext)*: Mini-Wireshark soi thấy chuỗi JSON rõ ràng.
        - Khi *Bật (Encrypted)*: Mọi gói tin đổi thành `🔒 ENCRYPTED`, payload trở thành chuỗi Ciphertext vô nghĩa, ngăn chặn hoàn toàn việc bắt trộm mật khẩu và dữ liệu bằng Wireshark trên mạng LAN.
 
-8. **Cổng Web Di Động Tích Hợp (Embedded HTTP Server - Cổng 8080), REST API & Mã QR**:
+7. **Cổng Web Di Động Tích Hợp (Embedded HTTP Server - Cổng 8080), REST API & Mã QR**:
    - Máy chủ tích hợp sẵn Web Server nội bộ (sử dụng `com.sun.net.httpserver.HttpServer`) chạy độc lập trên cổng `8080`.
-   - Cung cấp trang Web Responsive HTML5/CSS3 tương thích hoàn hảo với điện thoại Smartphone (tra cứu danh mục sách, kiểm tra tồn kho khả dụng, hỏi Trợ lý AI và số socket đang online) mà **không cần cài đặt JavaFX Client**.
-   - Cung cấp các endpoint REST API: `/api/stats`, `/api/books`, `/api/sessions` và `/api/ai-chat?query=...` (hỗ trợ cả GET query string và JSON POST body).
-   - Tích hợp thư viện `ZXing` tạo **Mã QR Code** động chứa đường dẫn LAN của Server: Người dùng chỉ cần đưa camera điện thoại quét mã QR là mở được trang Web ngay lập tức.
+   - Cung cấp trang Web Responsive HTML5/CSS3 tương thích hoàn hảo với điện thoại Smartphone (tra cứu danh mục sách, kiểm tra tồn kho khả dụng, hỏi Trợ lý AI, thanh toán tiền phạt QR và xem số socket đang online) mà **không cần cài đặt JavaFX Client**.
+   - Cung cấp các endpoint REST API & Web: `/`, `/pay`, `/api/stats`, `/api/books`, `/api/sessions`, `/api/ai-chat`, `/api/fines/status` và `/api/fines/pay`.
+   - Tích hợp thư viện `ZXing` tạo **Mã QR Code** động chứa đường dẫn LAN của Server: Người dùng chỉ cần đưa camera điện thoại quét mã QR là mở được trang Web hoặc Cổng Thanh Toán Di Động ngay lập tức.
 
-9. **Trợ Lý AI Chatbot Tra Cứu Sách Thông Minh (SmartLib AI Assistant - Hybrid Architecture)**:
+8. **Trợ Lý AI Chatbot Tra Cứu Sách Thông Minh (SmartLib AI Assistant - Hybrid Architecture)**:
    - **Kiến trúc AI Kép (Hybrid Dual-Engine)**:
      - **Google Gemini 1.5 Flash (Chế độ Toàn Năng)**: Khi cấu hình API Key (miễn phí), AI được cấp toàn bộ Context dữ liệu thực tế từ CSDL thư viện để trả lời câu hỏi về sách với độ chính xác 100%, đồng thời có khả năng đàm thoại tự do, trả lời mọi kiến thức mở rộng ngoài sách (lập trình, khoa học, đời sống, học tập,...).
      - **Local NLP Engine (Chế độ Offline An Toàn)**: Khi không có internet hoặc chưa có key, hệ thống tự động fallback về bộ máy phân tích ý định (Intent Classification) nội bộ, tra cứu trực tiếp MySQL/InMemoryStore mà không cần mạng.
@@ -97,20 +97,20 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
    - **Tích hợp An ninh Mạng**: Gói tin AI được Mini-Wireshark Packet Inspector ghi nhận đầy đủ và tự động mã hóa AES-256 khi kích hoạt chế độ bảo mật chống nghe lén.
    - **Giao diện Trực quan**: Hỗ trợ mọi vai trò (Đặc biệt là Độc giả - USER), có thanh câu hỏi gợi ý nhanh (Quick Pills), huy hiệu hiển thị trạng thái `✨ Google Gemini 1.5 Flash (Online)` hoặc `🟢 Local NLP Engine (Offline)` và hiệu ứng đang xử lý.
 
-10. **Mô Phỏng Môi Trường Mạng & Độ Trễ Jitter (Network Latency Simulator)**:
+9. **Mô Phỏng Môi Trường Mạng & Độ Trễ Jitter (Network Latency Simulator)**:
    - Thanh trượt điều khiển mô phỏng độ trễ đường truyền từ `0 ms` đến `500 ms` và dao động `Jitter (±20ms)` thời gian thực.
    - Thể hiện trực quan sự thay đổi của mạng LAN thực tế và tác động tức thì lên huy hiệu RTT của các máy Client đang kết nối.
 
-11. **Cơ Chế Phòng Thủ DoS & Giới Hạn Tần Suất Yêu Cầu (Rate Limiting Defense)**:
+10. **Cơ Chế Phòng Thủ DoS & Giới Hạn Tần Suất Yêu Cầu (Rate Limiting Defense)**:
    - Tự động kiểm soát tần suất gửi yêu cầu của từng IP/Session trong cửa sổ thời gian 1 giây.
    - Giới hạn an toàn: Tối đa **15 requests/giây**. Nếu Client spam yêu cầu vượt ngưỡng (Request Flooding), Server sẽ tự động chặn và trả về lỗi `429 Too Many Requests` an toàn.
    - Đi kèm nút **"⚡ Test bắn DoS thử"** gửi 25 yêu cầu dồn dập trong 200ms để minh họa trực quan tính năng phòng vệ trước giảng viên.
 
-12. **Bảng Theo Dõi & Quản Lý Phiên Socket Trực Tiếp (Active TCP Sessions Table)**:
+11. **Bảng Theo Dõi & Quản Lý Phiên Socket Trực Tiếp (Active TCP Sessions Table)**:
     - Bảng giám sát chi tiết danh sách tất cả các Socket Client đang kết nối: Session ID, Địa chỉ IP, Cổng Port, Tên đăng nhập, Vai trò, Thời gian kết nối, Tổng số Request đã thực hiện, Lệnh mạng gần nhất.
     - Tính năng **"⛔ Ngắt kết nối Client (Kick Session)"**: Cho phép Quản trị viên đóng Socket của một Client bất kỳ từ xa.
 
-13. **Kênh Chat Nội Bộ & Phát Sóng Sự Kiện Đa Luồng (Live Event Broadcast)**:
+12. **Kênh Chat Nội Bộ & Phát Sóng Sự Kiện Đa Luồng (Live Event Broadcast)**:
     - Kênh giao tiếp thời gian thực dành cho nhân viên thủ thư và quản trị viên qua Socket riêng (`ChatClientListener`).
     - Hệ thống tự động phát sóng (Broadcast) các sự kiện kho sách theo thời gian thực tới tất cả các Client đang mở (Sự kiện mượn sách mới, trả sách, hoàn tất đặt trước, thông báo quá hạn,...).
 
@@ -129,6 +129,7 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
 3. **Cổng Độc Giả (USER Portal - "Sách Của Tôi")**:
    - Giao diện thiết kế riêng cho bạn đọc: Bảng tổng hợp các sách mình đang mượn, ngày mượn, hạn trả và số ngày còn lại.
    - Nút **"Gia hạn sách trực tuyến" (+7 ngày)**: Độc giả tự gia hạn sách mượn trực tiếp mà không cần đến quầy thủ thư.
+   - Nút **"💳 Thanh toán QR Phạt"**: Cho phép độc giả tự tạo mã QR thanh toán trực tuyến cho phiếu mượn có phát sinh tiền phạt.
 
 4. **Quản Lý Danh Mục Sách (Book Management)**:
    - Thêm, sửa, xóa đầu sách với đầy đủ thuộc tính: Mã sách, Tiêu đề, Tác giả, Thể loại, Năm xuất bản, Mã ISBN, Tổng số lượng và Số lượng khả dụng (`availableCopies`).
@@ -147,10 +148,13 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
    - Khi một đầu sách đã hết bản khả dụng (`availableCopies == 0`), độc giả có thể gửi yêu cầu đặt trước sách.
    - Khi có độc giả khác trả cuốn sách đó về kho, hệ thống tự động phát hiện và gửi thông báo ưu tiên tới người đặt trước qua kênh thông báo nội bộ.
 
-8. **Quản Lý Tiền Phạt & Vi Phạm (Fine Management)**:
+8. **Quản Lý Tiền Phạt & Cổng Thanh Toán Mã Quét QR (`SmartLib QR Pay`)**:
    - Tự động tính tiền phạt khi trả sách quá hạn quy định (mặc định: **5.000 VNĐ / ngày trễ**).
-   - Lập phiếu phạt vi phạm cho các trường hợp làm rách, hỏng hoặc mất sách.
-   - Xác nhận thu tiền phạt và chuyển trạng thái sang `PAID`.
+   - Lập phiếu phạt vi phạm và hỗ trợ 2 hình thức thu phí:
+     - **Thu tiền mặt tại quầy** (`💵 Thu tiền phạt`).
+     - **Thanh toán qua Mã Quét QR Kép (`📲 Thanh toán QR`)**:
+       - *Chế độ QR Thanh toán LAN (Tự đồng bộ)*: Sinh mã QR mở trang Mobile Checkout (`/pay?fineId=...&token=...`) qua Embedded HTTP Server cổng `8080`. Khi người dùng quét bằng điện thoại và xác nhận thanh toán, Server lập tức cập nhật CSDL và phát sóng sự kiện `SYNC_FINES` qua TCP Socket để giao diện JavaFX Desktop tự động chuyển trạng thái `PAID` theo thời gian thực.
+       - *Chế độ VietQR Ngân hàng 24/7 (EMVCo NAPAS)*: Tự động sinh chuỗi QR chuyển khoản chuẩn EMVCo + CRC-16/CCITT-FALSE tương thích mọi ứng dụng ngân hàng Việt Nam (MB Bank, VCB, BIDV, Techcombank, ACB...), điền sẵn số tiền và nội dung chuyển khoản; hỗ trợ cấu hình tài khoản ngân hàng nhận tiền qua nút **`⚙️ TK Nhận QR`**.
 
 9. **Bảng Thống Kê Dashboard & Biểu Đồ Trực Quan (Analytics Dashboard)**:
    - 4 Thẻ số liệu tổng quan: Tổng đầu sách, Số sách đang sẵn sàng cho mượn, Tổng số độc giả, Số phiếu mượn đang hoạt động.
@@ -196,7 +200,8 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
     │   │   │       ├── Request.java             # Cấu trúc gói tin Yêu cầu
     │   │   │       ├── Response.java            # Cấu trúc gói tin Phản hồi
     │   │   │       ├── NetworkUtils.java        # Xử lý đóng gói mảng byte JSON qua DataStream
-    │   │   │       └── CryptoUtils.java         # Mật mã học: Cặp khóa RSA-2048 & Mã hóa đối xứng AES-256 CBC
+    │   │   │       ├── CryptoUtils.java         # Mật mã học: Cặp khóa RSA-2048 & Mã hóa đối xứng AES-256 CBC
+    │   │   │       └── VietQRUtils.java         # Sinh mã VietQR chuẩn EMVCo/NAPAS 247 (CRC-16) & SVG QR
     │   │   │
     │   │   └── server/                          # [PHÂN HỆ SERVER - MÁY CHỦ SOCKET]
     │   │       ├── ServerApp.java               # Lớp khởi chạy TCP Server, UDP Server & Embedded HTTP Server
@@ -208,13 +213,14 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
     │   │       │   ├── ClientHandler.java       # Xử lý đa luồng từng kết nối, Bắt tay RSA, Giải mã AES, Rate Limiting
     │   │       │   ├── ClientSessionManager.java# Quản lý danh sách các Socket Client đang trực tuyến
     │   │       │   ├── DiscoveryServer.java     # UDP Server: Lắng nghe broadcast cổng 8889 và trả lời IP/Port
-    │   │       │   ├── EmbeddedHttpServer.java  # HTTP Server: Cấp phát Web Portal di động cổng 8080 & REST API
+    │   │       │   ├── EmbeddedHttpServer.java  # HTTP Server: Cấp phát Web Portal, Checkout QR (/pay) & REST API cổng 8080
     │   │       │   ├── ChatManager.java         # Quản lý phòng chat và phát sóng sự kiện đa luồng
     │   │       │   └── NetworkSimulationConfig.java # Cấu hình độ trễ mạng giả lập & chống DoS
     │   │       └── service/
     │   │           ├── LibraryService.java      # Xử lý toàn bộ logic nghiệp vụ thư viện
+    │   │           ├── PaymentConfig.java       # Cấu hình tài khoản VietQR nhận tiền & phiên giao dịch QR Pay
     │   │           ├── AiChatbotService.java    # Xử lý ngôn ngữ tự nhiên (NLP) & tra cứu sách thông minh cho AI
-    │   │           └── GeminiApiClient.java     # Kết nối Google Gemini 1.5 Flash API (REST v1beta) & quản lý Key
+    │   │           └── GeminiApiClient.java     # Kết nối Google Gemini API (REST v1beta) & quản lý Key
     │   │
     │   └── resources/
     │       ├── css/
@@ -222,9 +228,9 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
     │       │   └── style-dark.css               # Bộ giao diện Dark Palette (Chế độ Tối)
     │       └── com/library/client/views/
     │           ├── LoginView.fxml               # Màn hình Đăng nhập, Đăng ký Độc giả & Dò tìm Server
-    │           └── MainView.fxml                # Màn hình chính Dashboard, Quản lý, Giám sát Mạng, Chatbot AI & Mini-Wireshark
+    │           └── MainView.fxml                # Màn hình chính Dashboard, Quản lý, QR Pay, Chatbot AI & Mini-Wireshark
     │
-    └── test/java/com/library/                   # [BỘ KIỂM THỬ TỰ ĐỘNG - 50/50 TESTS PASS]
+    └── test/java/com/library/                   # [BỘ KIỂM THỬ TỰ ĐỘNG - 56/56 TESTS PASS]
         ├── client/
         │   ├── MainViewLoadTest.java            # Kiểm tra tải và ánh xạ FXML an toàn
         │   ├── net/
@@ -234,16 +240,17 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
         │       └── QRCodeUtilsTest.java         # Kiểm tra tạo ma trận mã QR Code
         ├── common/protocol/
         │   ├── CryptoUtilsTest.java             # Kiểm tra thuật toán RSA-2048, AES-256 và Random IV
-        │   └── NetworkUtilsTest.java            # Kiểm tra tuần tự hóa dữ liệu JSON qua luồng mạng
+        │   ├── NetworkUtilsTest.java            # Kiểm tra tuần tự hóa dữ liệu JSON qua luồng mạng
+        │   └── VietQRUtilsTest.java             # 4 bài test chuẩn EMVCo NAPAS 247, CRC-16/CCITT & QR SVG
         └── server/
             ├── SeedDatabaseTest.java            # Kiểm tra nạp CSDL và cơ chế In-Memory fallback
             ├── net/
             │   ├── DiscoveryNetTest.java        # Kiểm tra mạng UDP Discovery tự động
-            │   └── EmbeddedHttpServerTest.java  # Kiểm tra phản hồi HTTP Server cổng 8080 & REST API (4 tests)
+            │   └── EmbeddedHttpServerTest.java  # Kiểm tra HTTP Server cổng 8080, Mobile Checkout /pay & REST API (5 tests)
             └── service/
                 ├── AiChatbotServiceTest.java    # 7 bài test NLP AI: Tồn kho, Tác giả, Thể loại, Top sách, Quy chế phạt,...
                 ├── GeminiApiClientTest.java     # 3 bài test Google Gemini API: Key management, Mock handling & Fallback
-                └── LibraryServiceTest.java      # 22 bài test kiểm tra nghiệp vụ mượn, trả, gia hạn, phạt,...
+                └── LibraryServiceTest.java      # 23 bài test nghiệp vụ mượn, trả, gia hạn, QR Payment & phạt,...
 ```
 
 ---
@@ -359,11 +366,23 @@ Dưới đây là 7 kịch bản demo mẫu thể hiện trọn vẹn toàn bộ
   - Khi bật **"Mã hóa AES-256"**, toàn bộ câu hỏi và câu trả lời AI đều được mã hóa đối xứng an toàn, ngăn chặn việc theo dõi dữ liệu hỏi đáp trên đường truyền LAN!
   - Trên điện thoại quét mã QR mở **Mobile Web Portal (Cổng 8080)**, người dùng cũng có thể nhập câu hỏi vào ô Trợ lý AI và nhận phản hồi tức thì qua REST API `/api/ai-chat`.
 
+### Kịch bản 9: Thanh Toán Tiền Phạt Qua Mã Quét QR (`SmartLib QR Pay` - VietQR & Đồng Bộ Real-Time)
+* **Thao tác**:
+  1. Đăng nhập tài khoản `admin` hoặc `staff` vào tab **"💰 Quản lý Tiền phạt"** (hoặc đăng nhập tài khoản Độc giả vào **"📖 Sách Của Tôi"**).
+  2. Chọn một phiếu phạt đang ở trạng thái `UNPAID` (ví dụ Phiếu phạt `#6` - `50.000 VNĐ`). Nhấn nút **"📲 Thanh toán QR"**.
+  3. Trên hộp thoại **SmartLib QR Pay**:
+     - Chế độ **`📱 QR Thanh toán LAN (Tự đồng bộ)`**: Dùng Camera điện thoại hoặc Zalo quét mã QR trên màn hình (hoặc bấm *"🌐 Mở trang thanh toán thử trên trình duyệt"*).
+     - Trang Web di động `/pay?fineId=6&token=...` hiện lên kèm thông tin hóa đơn và nút **"✅ XÁC NHẬN THANH TOÁN NGAY"**.
+  4. Nhấn xác nhận thanh toán trên điện thoại:
+     - Hoặc chuyển sang tab **`🏦 VietQR Ngân hàng 24/7`** để trình diễn mã QR chuẩn EMVCo/NAPAS tương thích App Ngân hàng (cấu hình STK nhận qua **`⚙️ TK Nhận QR`**).
+* **Hiện tượng**:
+  - Ngay khi điện thoại bấm xác nhận thanh toán qua HTTP `POST /api/fines/pay`, Server cập nhật CSDL, phát sóng sự kiện `SYNC_FINES` qua TCP Socket, hộp thoại trên máy tính **tự động chuyển sang màu xanh `"✅ THANH TOÁN QR THÀNH CÔNG!"`** và bảng tiền phạt lập tức đổi thành `PAID` theo thời gian thực!
+
 ---
 
 ## 🏆 6. Kết Quả Kiểm Thử Tự Động (Automated Test Suite)
 
-Dự án được xây dựng với bộ kiểm thử tự động toàn diện bằng **JUnit 5**, bao phủ toàn bộ các tầng Mạng, Mật mã, Giao thức, Web Server, NLP Chatbot AI và Nghiệp vụ CSDL:
+Dự án được xây dựng với bộ kiểm thử tự động toàn diện bằng **JUnit 5**, bao phủ toàn bộ các tầng Mạng, Mật mã, Giao thức, Web Server, QR Payment, NLP Chatbot AI và Nghiệp vụ CSDL:
 
 ```bash
 mvn test
@@ -379,19 +398,20 @@ mvn test
 [INFO] Running com.library.client.util.QRCodeUtilsTest (2 tests)
 [INFO] Running com.library.common.protocol.CryptoUtilsTest (3 tests)
 [INFO] Running com.library.common.protocol.NetworkUtilsTest (2 tests)
+[INFO] Running com.library.common.protocol.VietQRUtilsTest (4 tests)
 [INFO] Running com.library.server.net.DiscoveryNetTest (1 test)
-[INFO] Running com.library.server.net.EmbeddedHttpServerTest (4 tests)
+[INFO] Running com.library.server.net.EmbeddedHttpServerTest (5 tests)
 [INFO] Running com.library.server.SeedDatabaseTest (1 test)
 [INFO] Running com.library.server.service.AiChatbotServiceTest (7 tests)
 [INFO] Running com.library.server.service.GeminiApiClientTest (3 tests)
-[INFO] Running com.library.server.service.LibraryServiceTest (22 tests)
+[INFO] Running com.library.server.service.LibraryServiceTest (23 tests)
 [INFO] 
 [INFO] Results:
 [INFO] 
-[INFO] Tests run: 50, Failures: 0, Errors: 0, Skipped: 0
+[INFO] Tests run: 56, Failures: 0, Errors: 0, Skipped: 0
 [INFO] 
 [INFO] ------------------------------------------------------------------------
 [INFO] BUILD SUCCESS
 [INFO] ------------------------------------------------------------------------
 ```
-🎯 **Kết quả**: **50/50 bài test vượt qua thành công (100% Pass)**.
+🎯 **Kết quả**: **56/56 bài test vượt qua thành công (100% Pass)**.

@@ -1,10 +1,23 @@
 package com.library.server.service;
 
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 public class AiChatbotServiceTest {
+
+    @BeforeAll
+    static void disableExternalGemini() {
+        // Test Local NLP Engine deterministically without hitting live external Gemini API
+        GeminiApiClient.setBypassForTest(true);
+    }
+
+    @AfterAll
+    static void restoreExternalGemini() {
+        GeminiApiClient.setBypassForTest(false);
+    }
 
     @Test
     void testGreetingAndHelpQuery() {

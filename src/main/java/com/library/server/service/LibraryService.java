@@ -6,9 +6,11 @@ import com.library.common.model.*;
 import com.library.common.protocol.NetworkUtils;
 import com.library.common.protocol.Request;
 import com.library.common.protocol.Response;
+import com.library.common.protocol.VietQRUtils;
 import com.library.server.dao.InMemoryStore;
 import com.library.server.net.ChatManager;
 import com.library.server.net.ClientSessionManager;
+import com.library.server.net.EmbeddedHttpServer;
 
 import java.time.LocalDate;
 import java.util.*;
@@ -67,6 +69,14 @@ public class LibraryService {
                     return Response.success("Lấy danh sách phiếu phạt thành công", InMemoryStore.getAllFines());
                 case "PAY_FINE":
                     return handlePayFine(data);
+                case "CREATE_QR_PAYMENT":
+                    return handleCreateQrPayment(data);
+                case "CHECK_FINE_STATUS":
+                    return handleCheckFineStatus(data);
+                case "GET_PAYMENT_CONFIG":
+                    return handleGetPaymentConfig();
+                case "SET_PAYMENT_CONFIG":
+                    return handleSetPaymentConfig(data);
                 case "GET_STATS":
                     return handleGetStats();
                 case "EXPORT_BOOKS_CSV":
@@ -535,11 +545,17 @@ public class LibraryService {
 
     private Response handlePayFine(Object data) {
         int fineId = 0;
+        String method = "COUNTER_CASH";
         if (data instanceof Integer) {
             fineId = (Integer) data;
         } else if (data instanceof Map) {
             Map<?, ?> map = (Map<?, ?>) data;
-            fineId = Integer.parseInt(map.get("fineId").toString());
+            if (map.get("fineId") != null) {
+                fineId = Integer.parseInt(map.get("fineId").toString());
+            }
+            if (map.get("method") != null) {
+                method = map.get("method").toString();
+            }
         } else if (data != null) {
             fineId = Integer.parseInt(data.toString());
         }
@@ -550,10 +566,133 @@ public class LibraryService {
 
         boolean ok = InMemoryStore.payFine(fineId);
         if (ok) {
+            PaymentConfig.markSessionPaid(fineId, method);
             ChatManager.broadcast(new ChatMessage("SYSTEM", "Hệ thống", "SYSTEM", "Phiếu phạt #" + fineId + " vừa được thanh toán thành công.", "SYNC_FINES"));
             return Response.success("Thu tiền phạt thành công!", fineId);
         }
         return Response.error("Không thể cập nhật trạng thái phiếu phạt.");
+    }
+
+    private Response handleCreateQrPayment(Object data) {
+        int fineId = 0;
+        int borrowingId = 0;
+
+        if (data instanceof Number) {
+            fineId = ((Number) data).intValue();
+        } else if (data instanceof Map) {
+            Map<?, ?> map = (Map<?, ?>) data;
+            if (map.get("fineId") != null) {
+                try { fineId = Integer.parseInt(map.get("fineId").toString()); } catch (Exception ignored) {}
+            }
+            if (map.get("borrowingId") != null) {
+                try { borrowingId = Integer.parseInt(map.get("borrowingId").toString()); } catch (Exception ignored) {}
+            }
+        }
+
+        Fine fine = fineId > 0 ? InMemoryStore.findFineById(fineId) : null;
+        if (fine == null && borrowingId > 0) {
+            fine = InMemoryStore.findOrCreateUnpaidFineByBorrowingId(borrowingId);
+        }
+
+        if (fine == null) {
+            return Response.error("Không tìm thấy khoản tiền phạt cần thanh toán QR.");
+        }
+        if ("PAID".equalsIgnoreCase(fine.getStatus())) {
+            return Response.error("Phiếu phạt #" + fine.getFineId() + " đã được thanh toán trước đó.");
+        }
+        if (fine.getAmount() <= 0) {
+            return Response.error("Số tiền phạt phải lớn hơn 0 VNĐ.");
+        }
+
+        PaymentConfig.QrPaymentSession session = PaymentConfig.createOrGetSession(fine.getFineId(), false);
+        long amountVnd = Math.round(fine.getAmount());
+        String transferContent = "SMARTLIB PHAT " + fine.getFineId();
+        String vietQrPayload = VietQRUtils.buildVietQRPayload(
+                PaymentConfig.getBankBin(),
+                PaymentConfig.getAccountNo(),
+                amountVnd,
+                transferContent
+        );
+
+        String readerName = fine.getReaderName();
+        if ((readerName == null || readerName.trim().isEmpty()) && fine.getBorrowingId() > 0) {
+            Borrowing b = InMemoryStore.findBorrowingById(fine.getBorrowingId());
+            if (b != null) readerName = b.getReaderName();
+        }
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("fineId", fine.getFineId());
+        result.put("borrowingId", fine.getBorrowingId());
+        result.put("readerName", readerName != null ? readerName : "Độc giả thư viện");
+        result.put("amount", fine.getAmount());
+        result.put("reason", fine.getReason() != null ? fine.getReason() : ("Phí phạt phiếu mượn #" + fine.getBorrowingId()));
+        result.put("status", fine.getStatus());
+        result.put("token", session.token);
+        result.put("txRef", session.txRef);
+        result.put("bankBin", PaymentConfig.getBankBin());
+        result.put("bankName", PaymentConfig.getBankName());
+        result.put("accountNo", PaymentConfig.getAccountNo());
+        result.put("accountName", PaymentConfig.getAccountName());
+        result.put("transferContent", transferContent);
+        result.put("vietQrPayload", vietQrPayload);
+        result.put("mobilePayPath", "/pay?fineId=" + fine.getFineId() + "&token=" + session.token);
+        result.put("httpPort", EmbeddedHttpServer.HTTP_PORT);
+
+        return Response.success("Khởi tạo cổng thanh toán QR thành công", result);
+    }
+
+    private Response handleCheckFineStatus(Object data) {
+        int fineId = 0;
+        if (data instanceof Number) {
+            fineId = ((Number) data).intValue();
+        } else if (data instanceof Map) {
+            Map<?, ?> map = (Map<?, ?>) data;
+            if (map.get("fineId") != null) {
+                fineId = Integer.parseInt(map.get("fineId").toString());
+            }
+        }
+        if (fineId <= 0) {
+            return Response.error("Mã phiếu phạt không hợp lệ.");
+        }
+        Fine fine = InMemoryStore.findFineById(fineId);
+        if (fine == null) {
+            return Response.error("Không tìm thấy phiếu phạt #" + fineId);
+        }
+        PaymentConfig.QrPaymentSession session = PaymentConfig.getSession(fineId);
+        Map<String, Object> result = new HashMap<>();
+        result.put("fineId", fine.getFineId());
+        result.put("status", fine.getStatus());
+        result.put("amount", fine.getAmount());
+        result.put("txRef", session != null ? session.txRef : "");
+        result.put("paymentMethod", session != null && session.paymentMethod != null ? session.paymentMethod : "");
+        result.put("paidAt", session != null && session.paidAt != null ? session.paidAt : "");
+        return Response.success("Kiểm tra trạng thái phiếu phạt", result);
+    }
+
+    private Response handleGetPaymentConfig() {
+        Map<String, Object> cfg = new HashMap<>();
+        cfg.put("bankBin", PaymentConfig.getBankBin());
+        cfg.put("bankName", PaymentConfig.getBankName());
+        cfg.put("accountNo", PaymentConfig.getAccountNo());
+        cfg.put("accountName", PaymentConfig.getAccountName());
+        cfg.put("supportedBanks", VietQRUtils.getSupportedBanks());
+        return Response.success("Lấy cấu hình tài khoản nhận QR thành công", cfg);
+    }
+
+    private Response handleSetPaymentConfig(Object data) {
+        if (data == null) {
+            return Response.error("Dữ liệu cấu hình tài khoản không hợp lệ.");
+        }
+        Map<?, ?> map = mapper.convertValue(data, Map.class);
+        String bankBin = map.get("bankBin") != null ? map.get("bankBin").toString() : null;
+        String accountNo = map.get("accountNo") != null ? map.get("accountNo").toString() : null;
+        String accountName = map.get("accountName") != null ? map.get("accountName").toString() : null;
+
+        if (accountNo == null || accountNo.trim().isEmpty()) {
+            return Response.error("Số tài khoản nhận tiền không được để trống.");
+        }
+        PaymentConfig.updateBankAccount(bankBin, accountNo, accountName);
+        return handleGetPaymentConfig();
     }
 
     private Response handleGetStats() {

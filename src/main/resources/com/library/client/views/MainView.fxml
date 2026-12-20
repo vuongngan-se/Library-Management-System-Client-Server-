@@ -337,12 +337,14 @@
             <!-- Fines View -->
             <VBox fx:id="viewFines" spacing="20.0" visible="false">
                 <children>
-                    <HBox alignment="CENTER_LEFT" spacing="15.0">
+                    <HBox alignment="CENTER_LEFT" spacing="12.0">
                         <children>
                             <Label styleClass="view-title" text="Quản lý Tiền phạt &amp; Vi phạm" />
                             <Region HBox.hgrow="ALWAYS" />
+                            <Button onAction="#handleConfigurePaymentAccount" styleClass="btn-secondary" text="⚙️ TK Nhận QR" />
                             <Button onAction="#handleExportFinesCsv" styleClass="btn-secondary" text="📥 Xuất CSV" />
                             <Button onAction="#handleRefreshFines" styleClass="btn-secondary" text="🔄 Làm mới" />
+                            <Button onAction="#handlePayFineWithQr" styleClass="btn-info" text="📲 Thanh toán QR" />
                             <Button onAction="#handlePaySelectedFine" styleClass="btn-success" text="💵 Thu tiền phạt" />
                         </children>
                     </HBox>
@@ -697,6 +699,7 @@
                             <Label styleClass="view-title" text="📖 Sách Của Tôi &amp; Gia Hạn Trực Tuyến" />
                             <Region HBox.hgrow="ALWAYS" />
                             <Button onAction="#loadMyBorrowingsData" styleClass="btn-secondary" text="⚡ Tải lại danh sách" />
+                            <Button fx:id="btnPayMyFineQr" onAction="#handlePayMyBorrowingFineQr" styleClass="btn-info" text="💳 Thanh toán QR Phạt" />
                             <Button fx:id="btnRenewMyBorrowing" onAction="#handleRenewMyBorrowing" styleClass="btn-success" text="🔄 Gia hạn thêm 7 ngày" />
                         </children>
                     </HBox>
@@ -713,7 +716,7 @@
                     <HBox alignment="CENTER_LEFT" spacing="10.0" style="-fx-background-color: rgba(52, 152, 219, 0.1); -fx-padding: 10 15; -fx-background-radius: 6;">
                         <children>
                             <Label style="-fx-font-size: 13px; -fx-text-fill: #2980b9; -fx-font-weight: bold;" text="💡 Mẹo Độc giả:" />
-                            <Label style="-fx-font-size: 12px; -fx-text-fill: #34495e;" text="Chọn một phiếu mượn và nhấn 'Gia hạn thêm 7 ngày' để kéo dài thời gian mượn trực tiếp mà không cần đến quầy thư viện." />
+                            <Label style="-fx-font-size: 12px; -fx-text-fill: #34495e;" text="Chọn một phiếu mượn và nhấn 'Gia hạn thêm 7 ngày' để kéo dài thời gian, hoặc nhấn 'Thanh toán QR Phạt' nếu có phí quá hạn." />
                         </children>
                     </HBox>
                 </children>

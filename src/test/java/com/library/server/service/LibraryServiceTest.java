@@ -592,6 +592,76 @@ public class LibraryServiceTest {
         setReq.put("maxRequestsPerSecond", 15);
         service.handleRequest(new Request("SET_NETWORK_SIM_CONFIG", setReq));
     }
+
+    @Test
+    @DisplayName("Test QR Payment Protocol Lifecycle & Bank Account Config")
+    public void testQrPaymentLifecycleAndConfig() {
+        // 1. Lấy cấu hình tài khoản ngân hàng mặc định
+        Response getCfgRes = service.handleRequest(new Request("GET_PAYMENT_CONFIG", null));
+        assertEquals("SUCCESS", getCfgRes.getStatus());
+        Map<?, ?> origCfg = (Map<?, ?>) getCfgRes.getData();
+        String origBin = origCfg.get("bankBin").toString();
+        String origAcc = origCfg.get("accountNo").toString();
+        String origName = origCfg.get("accountName").toString();
+
+        try {
+            // 2. Cập nhật cấu hình ngân hàng mới
+            Map<String, Object> newCfg = new HashMap<>();
+            newCfg.put("bankBin", "970436");
+            newCfg.put("accountNo", "1029384756");
+            newCfg.put("accountName", "NGUYEN VAN TEST");
+            Response setCfgRes = service.handleRequest(new Request("SET_PAYMENT_CONFIG", newCfg));
+            assertEquals("SUCCESS", setCfgRes.getStatus());
+            Map<?, ?> savedCfg = (Map<?, ?>) setCfgRes.getData();
+            assertEquals("970436", savedCfg.get("bankBin"));
+            assertEquals("1029384756", savedCfg.get("accountNo"));
+
+            // 3. Tạo phiếu phạt test độc lập
+            com.library.common.model.Fine testFine = new com.library.common.model.Fine(
+                    0, 504, 35000.0, "UNPAID", "Test QR Payment Socket Flow", null);
+            assertTrue(com.library.server.dao.InMemoryStore.saveFine(testFine));
+            int fineId = testFine.getFineId();
+
+            // 4. Tạo phiên thanh toán QR qua Socket
+            Map<String, Object> qrReq = new HashMap<>();
+            qrReq.put("fineId", fineId);
+            Response qrRes = service.handleRequest(new Request("CREATE_QR_PAYMENT", qrReq));
+            assertEquals("SUCCESS", qrRes.getStatus());
+            Map<?, ?> qrData = (Map<?, ?>) qrRes.getData();
+            assertEquals(fineId, Integer.parseInt(qrData.get("fineId").toString()));
+            assertTrue(qrData.get("vietQrPayload").toString().startsWith("000201010212"));
+            assertTrue(qrData.get("mobilePayPath").toString().startsWith("/pay?fineId=" + fineId));
+            assertEquals("1029384756", qrData.get("accountNo"));
+
+            // 5. Kiểm tra trạng thái hiện tại là UNPAID
+            Response checkRes = service.handleRequest(new Request("CHECK_FINE_STATUS", fineId));
+            assertEquals("SUCCESS", checkRes.getStatus());
+            assertEquals("UNPAID", ((Map<?, ?>) checkRes.getData()).get("status"));
+
+            // 6. Thanh toán thành công và kiểm tra lại trạng thái PAID
+            Map<String, Object> payReq = new HashMap<>();
+            payReq.put("fineId", fineId);
+            payReq.put("method", "VIETQR_BANK");
+            Response payRes = service.handleRequest(new Request("PAY_FINE", payReq));
+            assertEquals("SUCCESS", payRes.getStatus());
+
+            Response afterCheck = service.handleRequest(new Request("CHECK_FINE_STATUS", fineId));
+            Map<?, ?> afterMap = (Map<?, ?>) afterCheck.getData();
+            assertEquals("PAID", afterMap.get("status"));
+            assertEquals("VIETQR_BANK", afterMap.get("paymentMethod"));
+
+            // 7. Không cho phép tạo QR lại đối với phiếu đã PAID
+            Response dupQrRes = service.handleRequest(new Request("CREATE_QR_PAYMENT", qrReq));
+            assertEquals("ERROR", dupQrRes.getStatus());
+        } finally {
+            // Khôi phục cấu hình tài khoản ngân hàng ban đầu
+            Map<String, Object> restore = new HashMap<>();
+            restore.put("bankBin", origBin);
+            restore.put("accountNo", origAcc);
+            restore.put("accountName", origName);
+            service.handleRequest(new Request("SET_PAYMENT_CONFIG", restore));
+        }
+    }
 }
 
 

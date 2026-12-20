@@ -7,6 +7,7 @@ import com.library.client.net.SocketClient;
 import com.library.common.model.*;
 import com.library.common.protocol.Request;
 import com.library.common.protocol.Response;
+import com.library.common.protocol.VietQRUtils;
 import javafx.animation.FadeTransition;
 import javafx.animation.SequentialTransition;
 import javafx.application.Platform;
@@ -29,7 +30,10 @@ import javafx.scene.control.cell.PropertyValueFactory;
 import com.library.client.util.QRCodeUtils;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
+import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
@@ -43,6 +47,9 @@ import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 public class MainController {
 
@@ -98,9 +105,11 @@ public class MainController {
     @FXML private TableColumn<Borrowing, String> colMyStatus;
     @FXML private TableColumn<Borrowing, Double> colMyFine;
     @FXML private Button btnRenewMyBorrowing;
+    @FXML private Button btnPayMyFineQr;
 
     // Heartbeat Latency Executor
-    private java.util.concurrent.ScheduledExecutorService heartbeatExecutor;
+    private ScheduledExecutorService heartbeatExecutor;
+    private volatile java.util.function.Consumer<String> activeQrPaymentSyncListener;
 
     // Live Chat Module
     @FXML private Label lblChatStatus;
@@ -446,8 +455,18 @@ public class MainController {
             if (viewFines != null && viewFines.isVisible()) {
                 loadFinesData();
             }
+            if (viewMyBorrowings != null && viewMyBorrowings.isVisible()) {
+                loadMyBorrowingsData();
+            }
             if (viewDashboard != null && viewDashboard.isVisible()) {
                 loadDashboardData();
+            }
+            if (activeQrPaymentSyncListener != null) {
+                Platform.runLater(() -> {
+                    if (activeQrPaymentSyncListener != null) {
+                        activeQrPaymentSyncListener.accept(text);
+                    }
+                });
             }
             showLiveToast(text);
         } else if ("SYNC_READERS".equals(type)) {
@@ -942,6 +961,19 @@ public class MainController {
                 showAlert("Lỗi truyền tin Socket", e.getMessage());
             }
         }
+    }
+
+    @FXML
+    public void handlePayMyBorrowingFineQr() {
+        if (tblMyBorrowings == null) return;
+        Borrowing selected = tblMyBorrowings.getSelectionModel().getSelectedItem();
+        if (selected == null) {
+            showAlert("Thông báo", "Vui lòng chọn một phiếu mượn có tiền phạt để thanh toán qua mã QR!");
+            return;
+        }
+        Map<String, Object> reqData = new HashMap<>();
+        reqData.put("borrowingId", selected.getBorrowingId());
+        requestAndOpenQrPayment(reqData);
     }
 
     @FXML
@@ -2153,6 +2185,315 @@ public class MainController {
             } catch (IOException e) {
                 showAlert("Lỗi mạng", e.getMessage());
             }
+        }
+    }
+
+    @FXML
+    public void handlePayFineWithQr() {
+        Fine selected = tblFines.getSelectionModel().getSelectedItem();
+        if (selected == null) {
+            showAlert("Thông báo", "Vui lòng chọn một phiếu phạt cần thanh toán QR.");
+            return;
+        }
+        if ("PAID".equalsIgnoreCase(selected.getStatus())) {
+            showAlert("Thông báo", "Phiếu phạt #" + selected.getFineId() + " đã được thanh toán trước đó.");
+            return;
+        }
+        Map<String, Object> reqData = new HashMap<>();
+        reqData.put("fineId", selected.getFineId());
+        requestAndOpenQrPayment(reqData);
+    }
+
+    private void requestAndOpenQrPayment(Map<String, Object> reqData) {
+        try {
+            Response resp = socketClient.sendRequest(new Request("CREATE_QR_PAYMENT", reqData));
+            if ("SUCCESS".equals(resp.getStatus()) && resp.getData() != null) {
+                Map<String, Object> paymentData = socketClient.convertData(
+                        resp.getData(),
+                        new TypeReference<Map<String, Object>>() {}
+                );
+                openQrPaymentDialog(paymentData);
+            } else {
+                showAlert("Không thể tạo mã QR", resp != null ? resp.getMessage() : "Lỗi không xác định");
+            }
+        } catch (IOException e) {
+            showAlert("Lỗi kết nối Socket", e.getMessage());
+        }
+    }
+
+    private void openQrPaymentDialog(Map<String, Object> paymentData) {
+        int fineId = Integer.parseInt(paymentData.get("fineId").toString());
+        double amount = Double.parseDouble(paymentData.get("amount").toString());
+        String readerName = String.valueOf(paymentData.getOrDefault("readerName", "Độc giả"));
+        String reason = String.valueOf(paymentData.getOrDefault("reason", ""));
+        String txRef = String.valueOf(paymentData.getOrDefault("txRef", ""));
+        String bankName = String.valueOf(paymentData.getOrDefault("bankName", "Ngân hàng"));
+        String accountNo = String.valueOf(paymentData.getOrDefault("accountNo", ""));
+        String accountName = String.valueOf(paymentData.getOrDefault("accountName", ""));
+        String transferContent = String.valueOf(paymentData.getOrDefault("transferContent", "SMARTLIB PHAT " + fineId));
+        String vietQrPayload = String.valueOf(paymentData.getOrDefault("vietQrPayload", ""));
+        String mobilePayPath = String.valueOf(paymentData.getOrDefault("mobilePayPath", "/pay?fineId=" + fineId));
+        int httpPort = Integer.parseInt(paymentData.getOrDefault("httpPort", 8080).toString());
+
+        String serverHost = socketClient.getServerHost();
+        String lanHost = ("localhost".equalsIgnoreCase(serverHost) || "127.0.0.1".equals(serverHost))
+                ? getLocalLanIp() : serverHost;
+        String localBrowserHost = ("127.0.0.1".equals(serverHost) || "localhost".equalsIgnoreCase(serverHost))
+                ? "localhost" : serverHost;
+
+        String lanMobilePayUrl = "http://" + lanHost + ":" + httpPort + mobilePayPath;
+        String localBrowserPayUrl = "http://" + localBrowserHost + ":" + httpPort + mobilePayPath;
+
+        Image qrMobileImage = QRCodeUtils.generateQRCode(lanMobilePayUrl, 230, 230);
+        Image qrVietQrImage = QRCodeUtils.generateQRCode(vietQrPayload, 230, 230);
+
+        Dialog<Void> dialog = new Dialog<>();
+        dialog.setTitle("SmartLib QR Pay • Cổng Thanh Toán Mã QR");
+        dialog.setHeaderText("Quét mã QR để thanh toán Phiếu phạt #" + fineId);
+
+        VBox root = new VBox(12);
+        root.setAlignment(Pos.CENTER);
+        root.setPadding(new Insets(14));
+        root.setPrefWidth(470);
+
+        // Invoice card
+        VBox invoiceBox = new VBox(5);
+        invoiceBox.setStyle("-fx-background-color: #f8fafc; -fx-border-color: #cbd5e1; -fx-border-radius: 10; -fx-background-radius: 10; -fx-padding: 12;");
+        Label lblAmount = new Label("Số tiền cần thanh toán: " + String.format("%,.0f VNĐ", amount));
+        lblAmount.setStyle("-fx-font-size: 18px; -fx-font-weight: bold; -fx-text-fill: #dc2626;");
+        Label lblReader = new Label("Độc giả: " + readerName + "   •   Mã GD: " + txRef);
+        lblReader.setStyle("-fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: #1e293b;");
+        Label lblReason = new Label("Nội dung: " + reason);
+        lblReason.setStyle("-fx-font-size: 12px; -fx-text-fill: #475569;");
+        lblReason.setWrapText(true);
+        invoiceBox.getChildren().addAll(lblAmount, lblReader, lblReason);
+
+        // Mode switcher
+        ToggleGroup modeGroup = new ToggleGroup();
+        ToggleButton btnModeMobile = new ToggleButton("📱 QR Thanh toán LAN (Tự đồng bộ)");
+        ToggleButton btnModeBank = new ToggleButton("🏦 VietQR Ngân hàng 24/7");
+        btnModeMobile.setToggleGroup(modeGroup);
+        btnModeBank.setToggleGroup(modeGroup);
+        btnModeMobile.setSelected(true);
+        btnModeMobile.setStyle("-fx-cursor: hand; -fx-font-weight: bold; -fx-font-size: 12px; -fx-padding: 7 12;");
+        btnModeBank.setStyle("-fx-cursor: hand; -fx-font-weight: bold; -fx-font-size: 12px; -fx-padding: 7 12;");
+
+        HBox modeBar = new HBox(8, btnModeMobile, btnModeBank);
+        modeBar.setAlignment(Pos.CENTER);
+
+        // QR Image Container
+        ImageView qrView = new ImageView(qrMobileImage);
+        qrView.setFitWidth(230);
+        qrView.setFitHeight(230);
+
+        VBox qrFrame = new VBox(8, qrView);
+        qrFrame.setAlignment(Pos.CENTER);
+        qrFrame.setStyle("-fx-background-color: white; -fx-padding: 12; -fx-border-color: #e2e8f0; -fx-border-radius: 12; -fx-background-radius: 12;");
+
+        Label lblQrSub = new Label("URL Quét trên điện thoại: " + lanMobilePayUrl);
+        lblQrSub.setStyle("-fx-font-size: 11px; -fx-text-fill: #2563eb; -fx-font-weight: bold;");
+        lblQrSub.setWrapText(true);
+
+        Label lblQrHint = new Label("💡 Dùng Camera điện thoại hoặc Zalo quét mã trên để mở trang thanh toán di động.");
+        lblQrHint.setStyle("-fx-font-size: 11px; -fx-text-fill: #64748b;");
+        lblQrHint.setWrapText(true);
+
+        Button btnOpenBrowser = new Button("🌐 Mở trang thanh toán thử trên trình duyệt");
+        btnOpenBrowser.getStyleClass().add("btn-secondary");
+        btnOpenBrowser.setStyle("-fx-font-size: 12px; -fx-padding: 6 12; -fx-cursor: hand;");
+        btnOpenBrowser.setOnAction(ev -> {
+            try {
+                if (java.awt.Desktop.isDesktopSupported() && java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.BROWSE)) {
+                    java.awt.Desktop.getDesktop().browse(new java.net.URI(localBrowserPayUrl));
+                } else {
+                    showAlert("Mở trình duyệt", "Truy cập URL sau trên trình duyệt:\n" + localBrowserPayUrl);
+                }
+            } catch (Exception ex) {
+                showAlert("Mở trình duyệt", "Truy cập URL sau trên trình duyệt:\n" + localBrowserPayUrl);
+            }
+        });
+
+        modeGroup.selectedToggleProperty().addListener((obs, oldT, newT) -> {
+            if (newT == null) {
+                if (oldT != null) oldT.setSelected(true);
+                return;
+            }
+            if (btnModeMobile.isSelected()) {
+                qrView.setImage(qrMobileImage);
+                lblQrSub.setText("URL Quét trên điện thoại: " + lanMobilePayUrl);
+                lblQrHint.setText("💡 Dùng Camera điện thoại hoặc Zalo quét mã trên để mở trang thanh toán di động.");
+                btnOpenBrowser.setVisible(true);
+                btnOpenBrowser.setManaged(true);
+            } else {
+                qrView.setImage(qrVietQrImage);
+                lblQrSub.setText(bankName + " • STK: " + accountNo + " (" + accountName + ")");
+                lblQrHint.setText("💡 Mở App Ngân hàng (VCB, MB, BIDV, Techcombank, Momo...) quét mã VietQR • Nội dung: " + transferContent);
+                btnOpenBrowser.setVisible(false);
+                btnOpenBrowser.setManaged(false);
+            }
+        });
+
+        // Live Payment Status Banner
+        Label lblStatusBanner = new Label("⏳ Đang chờ quét mã & xác nhận thanh toán...");
+        lblStatusBanner.setMaxWidth(Double.MAX_VALUE);
+        lblStatusBanner.setAlignment(Pos.CENTER);
+        lblStatusBanner.setStyle("-fx-background-color: #fef3c7; -fx-text-fill: #92400e; -fx-font-weight: bold; -fx-padding: 10; -fx-background-radius: 8; -fx-font-size: 13px;");
+
+        final boolean[] isPaidFlag = {false};
+
+        Button btnManualConfirm = new Button("✅ Xác nhận đã thu tiền");
+        btnManualConfirm.getStyleClass().add("btn-success");
+        btnManualConfirm.setStyle("-fx-font-size: 13px; -fx-padding: 8 16; -fx-cursor: hand;");
+
+        Button btnCheckStatus = new Button("🔄 Kiểm tra ngay");
+        btnCheckStatus.getStyleClass().add("btn-info");
+        btnCheckStatus.setStyle("-fx-font-size: 13px; -fx-padding: 8 14; -fx-cursor: hand;");
+
+        HBox actionBar = new HBox(10, btnCheckStatus, btnManualConfirm);
+        actionBar.setAlignment(Pos.CENTER);
+
+        Runnable markUiAsPaid = () -> {
+            if (isPaidFlag[0]) return;
+            isPaidFlag[0] = true;
+            lblAmount.setStyle("-fx-font-size: 18px; -fx-font-weight: bold; -fx-text-fill: #059669;");
+            lblStatusBanner.setText("✅ THANH TOÁN QR THÀNH CÔNG! Khoản phạt #" + fineId + " đã chuyển sang PAID.");
+            lblStatusBanner.setStyle("-fx-background-color: #dcfce7; -fx-text-fill: #166534; -fx-font-weight: bold; -fx-padding: 10; -fx-background-radius: 8; -fx-font-size: 13px;");
+            btnManualConfirm.setDisable(true);
+            btnCheckStatus.setDisable(true);
+            if (viewFines != null && viewFines.isVisible()) loadFinesData();
+            if (viewMyBorrowings != null && viewMyBorrowings.isVisible()) loadMyBorrowingsData();
+            if (viewDashboard != null && viewDashboard.isVisible()) loadDashboardData();
+        };
+
+        Runnable checkFineStatusOnce = () -> {
+            if (isPaidFlag[0]) return;
+            try {
+                Response statusResp = socketClient.sendRequest(new Request("CHECK_FINE_STATUS", fineId));
+                if ("SUCCESS".equals(statusResp.getStatus()) && statusResp.getData() instanceof Map) {
+                    Map<?, ?> stMap = (Map<?, ?>) statusResp.getData();
+                    Object stObj = stMap.get("status");
+                    if (stObj != null && "PAID".equalsIgnoreCase(stObj.toString())) {
+                        Platform.runLater(markUiAsPaid);
+                    }
+                }
+            } catch (Exception ignored) {}
+        };
+
+        btnCheckStatus.setOnAction(ev -> new Thread(checkFineStatusOnce).start());
+
+        btnManualConfirm.setOnAction(ev -> {
+            try {
+                Map<String, Object> payReq = new HashMap<>();
+                payReq.put("fineId", fineId);
+                payReq.put("method", btnModeBank.isSelected() ? "VIETQR_BANK" : "QR_MOBILE");
+                Response payResp = socketClient.sendRequest(new Request("PAY_FINE", payReq));
+                if ("SUCCESS".equals(payResp.getStatus())) {
+                    markUiAsPaid.run();
+                } else {
+                    showAlert("Lỗi thanh toán", payResp.getMessage());
+                }
+            } catch (IOException ex) {
+                showAlert("Lỗi mạng", ex.getMessage());
+            }
+        });
+
+        // Hook live broadcast listener + gentle 2-second poll while dialog is open
+        activeQrPaymentSyncListener = syncText -> new Thread(checkFineStatusOnce).start();
+
+        ScheduledExecutorService qrPoller = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "QRPaymentPoller");
+            t.setDaemon(true);
+            return t;
+        });
+        qrPoller.scheduleAtFixedRate(() -> {
+            if (!isPaidFlag[0]) {
+                checkFineStatusOnce.run();
+            }
+        }, 2, 2, TimeUnit.SECONDS);
+
+        dialog.setOnHidden(ev -> {
+            activeQrPaymentSyncListener = null;
+            qrPoller.shutdownNow();
+        });
+
+        root.getChildren().addAll(invoiceBox, modeBar, qrFrame, lblQrSub, lblQrHint, btnOpenBrowser, lblStatusBanner, actionBar);
+        dialog.getDialogPane().setContent(root);
+        dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
+        dialog.showAndWait();
+    }
+
+    @FXML
+    public void handleConfigurePaymentAccount() {
+        try {
+            Response resp = socketClient.sendRequest(new Request("GET_PAYMENT_CONFIG", null));
+            if (!"SUCCESS".equals(resp.getStatus()) || !(resp.getData() instanceof Map)) {
+                showAlert("Lỗi", resp != null ? resp.getMessage() : "Không lấy được cấu hình tài khoản ngân hàng");
+                return;
+            }
+            Map<?, ?> cfg = (Map<?, ?>) resp.getData();
+            String curBin = String.valueOf(cfg.get("bankBin"));
+            String curAccNo = String.valueOf(cfg.get("accountNo"));
+            String curAccName = String.valueOf(cfg.get("accountName"));
+
+            Dialog<ButtonType> dialog = new Dialog<>();
+            dialog.setTitle("Cấu hình Tài khoản VietQR Nhận Tiền");
+            dialog.setHeaderText("Thiết lập Ngân hàng & Số tài khoản hiển thị trên Mã Quét QR");
+
+            GridPane grid = new GridPane();
+            grid.setHgap(10);
+            grid.setVgap(12);
+            grid.setPadding(new Insets(16));
+
+            ComboBox<String> cbBank = new ComboBox<>();
+            Map<String, String> bankLabelToBin = new LinkedHashMap<>();
+            String selectedLabel = null;
+            for (Map.Entry<String, String> entry : VietQRUtils.getSupportedBanks().entrySet()) {
+                String label = entry.getValue() + " (" + entry.getKey() + ")";
+                bankLabelToBin.put(label, entry.getKey());
+                cbBank.getItems().add(label);
+                if (entry.getKey().equals(curBin)) {
+                    selectedLabel = label;
+                }
+            }
+            if (selectedLabel != null) {
+                cbBank.getSelectionModel().select(selectedLabel);
+            } else if (!cbBank.getItems().isEmpty()) {
+                cbBank.getSelectionModel().selectFirst();
+            }
+            cbBank.setMaxWidth(Double.MAX_VALUE);
+
+            TextField txtAccNo = new TextField(curAccNo);
+            txtAccNo.setPromptText("Nhập số tài khoản ngân hàng");
+            TextField txtAccName = new TextField(curAccName);
+            txtAccName.setPromptText("VD: NGUYEN VAN A (Không dấu)");
+
+            grid.add(new Label("Ngân hàng:"), 0, 0);
+            grid.add(cbBank, 1, 0);
+            grid.add(new Label("Số tài khoản:"), 0, 1);
+            grid.add(txtAccNo, 1, 1);
+            grid.add(new Label("Tên chủ tài khoản:"), 0, 2);
+            grid.add(txtAccName, 1, 2);
+
+            dialog.getDialogPane().setContent(grid);
+            dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
+
+            Optional<ButtonType> res = dialog.showAndWait();
+            if (res.isPresent() && res.get() == ButtonType.OK) {
+                String chosenBin = bankLabelToBin.getOrDefault(cbBank.getValue(), curBin);
+                Map<String, Object> saveReq = new HashMap<>();
+                saveReq.put("bankBin", chosenBin);
+                saveReq.put("accountNo", txtAccNo.getText().trim());
+                saveReq.put("accountName", txtAccName.getText().trim());
+
+                Response saveResp = socketClient.sendRequest(new Request("SET_PAYMENT_CONFIG", saveReq));
+                if ("SUCCESS".equals(saveResp.getStatus())) {
+                    showAlert("Lưu thành công", "Đã cập nhật tài khoản VietQR nhận thanh toán mới!");
+                } else {
+                    showAlert("Lỗi", saveResp.getMessage());
+                }
+            }
+        } catch (IOException e) {
+            showAlert("Lỗi kết nối", e.getMessage());
         }
     }
 

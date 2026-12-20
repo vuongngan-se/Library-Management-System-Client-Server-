@@ -1,5 +1,8 @@
 package com.library.server.net;
 
+import com.library.common.model.Fine;
+import com.library.server.dao.InMemoryStore;
+import com.library.server.service.PaymentConfig;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -86,6 +89,58 @@ public class EmbeddedHttpServerTest {
         assertEquals(200, response.statusCode());
         assertTrue(response.body().contains("SUCCESS"), "API AI Chat phải trả về SUCCESS");
         assertTrue(response.body().contains("Clean Code"), "API AI Chat phải nhắc tới sách Clean Code");
+    }
+
+    @Test
+    void testMobileQrPayCheckoutAndApiEndpoints() throws Exception {
+        // 1. Tạo phiếu phạt thử nghiệm độc lập
+        Fine testFine = new Fine(0, 501, 45000.0, "UNPAID", "Test thanh toán QR HTTP", null);
+        assertTrue(InMemoryStore.saveFine(testFine));
+        int fineId = testFine.getFineId();
+        PaymentConfig.QrPaymentSession session = PaymentConfig.createOrGetSession(fineId, true);
+
+        // 2. Truy cập trang HTML checkout /pay với token hợp lệ
+        HttpRequest payPageReq = HttpRequest.newBuilder()
+                .uri(URI.create("http://localhost:8080/pay?fineId=" + fineId + "&token=" + session.token))
+                .GET()
+                .build();
+        HttpResponse<String> payPageResp = httpClient.send(payPageReq, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, payPageResp.statusCode());
+        assertTrue(payPageResp.body().contains("SMARTLIB QR PAY"), "Trang thanh toán phải chứa tiêu đề SMARTLIB QR PAY");
+        assertTrue(payPageResp.body().contains("<svg"), "Trang thanh toán phải nhúng mã QR SVG");
+
+        // 3. Truy cập /pay với token sai -> Phải từ chối 403
+        HttpRequest badTokenReq = HttpRequest.newBuilder()
+                .uri(URI.create("http://localhost:8080/pay?fineId=" + fineId + "&token=WRONG_TOKEN"))
+                .GET()
+                .build();
+        HttpResponse<String> badTokenResp = httpClient.send(badTokenReq, HttpResponse.BodyHandlers.ofString());
+        assertEquals(403, badTokenResp.statusCode());
+
+        // 4. Kiểm tra /api/fines/status ban đầu là UNPAID
+        HttpRequest statusReq = HttpRequest.newBuilder()
+                .uri(URI.create("http://localhost:8080/api/fines/status?fineId=" + fineId))
+                .GET()
+                .build();
+        HttpResponse<String> statusResp = httpClient.send(statusReq, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, statusResp.statusCode());
+        assertTrue(statusResp.body().contains("UNPAID"));
+
+        // 5. Gửi POST /api/fines/pay để xác nhận thanh toán từ điện thoại
+        String jsonBody = "{\"fineId\":" + fineId + ",\"token\":\"" + session.token + "\",\"method\":\"QR_MOBILE\"}";
+        HttpRequest payApiReq = HttpRequest.newBuilder()
+                .uri(URI.create("http://localhost:8080/api/fines/pay"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+                .build();
+        HttpResponse<String> payApiResp = httpClient.send(payApiReq, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, payApiResp.statusCode());
+        assertTrue(payApiResp.body().contains("\"paymentStatus\":\"PAID\""));
+
+        // 6. Xác nhận trạng thái trong Store đã chuyển PAID
+        Fine updated = InMemoryStore.findFineById(fineId);
+        assertNotNull(updated);
+        assertEquals("PAID", updated.getStatus());
     }
 }
 

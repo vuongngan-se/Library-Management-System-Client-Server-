@@ -40,11 +40,19 @@ public class GeminiApiClient {
             .build();
 
     private static String cachedApiKey = null;
+    private static volatile boolean bypassForTest = false;
+
+    static synchronized void setBypassForTest(boolean bypass) {
+        bypassForTest = bypass;
+    }
 
     /**
      * Lấy API Key hiện hành.
      */
     public static synchronized String getApiKey() {
+        if (bypassForTest) {
+            return null;
+        }
         if (cachedApiKey != null && !cachedApiKey.trim().isEmpty()) {
             return cachedApiKey.trim();
         }
