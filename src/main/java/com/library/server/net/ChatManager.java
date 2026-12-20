@@ -19,22 +19,29 @@ public class ChatManager {
     public static class ListenerSession {
         private final String sessionId;
         private final String username;
+        private final String role;
         private final DataOutputStream dos;
 
-        public ListenerSession(String sessionId, String username, DataOutputStream dos) {
+        public ListenerSession(String sessionId, String username, String role, DataOutputStream dos) {
             this.sessionId = sessionId;
             this.username = username;
+            this.role = role != null ? role : "USER";
             this.dos = dos;
         }
 
         public String getSessionId() { return sessionId; }
         public String getUsername() { return username; }
+        public String getRole() { return role; }
         public DataOutputStream getDos() { return dos; }
     }
 
     public static void registerListener(String sessionId, String username, DataOutputStream dos) {
-        listeners.put(sessionId, new ListenerSession(sessionId, username, dos));
-        System.out.println("ChatManager: Đã đăng ký listener cho [" + username + " - Session " + sessionId + "]");
+        registerListener(sessionId, username, "STAFF", dos);
+    }
+
+    public static void registerListener(String sessionId, String username, String role, DataOutputStream dos) {
+        listeners.put(sessionId, new ListenerSession(sessionId, username, role, dos));
+        System.out.println("ChatManager: Đã đăng ký listener cho [" + username + " (" + role + ") - Session " + sessionId + "]");
     }
 
     public static void unregisterListener(String sessionId) {
@@ -55,9 +62,15 @@ public class ChatManager {
 
         System.out.println("ChatManager Broadcast -> " + message);
 
+        boolean isSyncEvent = message.getType() != null && message.getType().startsWith("SYNC_");
         List<String> failedSessions = new ArrayList<>();
         for (Map.Entry<String, ListenerSession> entry : listeners.entrySet()) {
             ListenerSession session = entry.getValue();
+            boolean isInternalStaff = "ADMIN".equalsIgnoreCase(session.getRole()) || "STAFF".equalsIgnoreCase(session.getRole());
+            // Sự kiện SYNC_* đẩy tới toàn bộ Client; Chat nội bộ chỉ đẩy tới ADMIN & STAFF
+            if (!isSyncEvent && !isInternalStaff) {
+                continue;
+            }
             try {
                 synchronized (session.getDos()) {
                     NetworkUtils.sendJson(session.getDos(), message);

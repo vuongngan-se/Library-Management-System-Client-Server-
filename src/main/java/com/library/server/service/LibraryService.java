@@ -12,6 +12,7 @@ import com.library.server.net.ChatManager;
 import com.library.server.net.ClientSessionManager;
 import com.library.server.net.EmbeddedHttpServer;
 
+import java.io.File;
 import java.time.LocalDate;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -126,6 +127,18 @@ public class LibraryService {
                     return handleGetAiStatus();
                 case "SET_GEMINI_API_KEY":
                     return handleSetGeminiApiKey(data);
+                case "GET_BOOK_ASSETS_INFO":
+                    return handleGetBookAssetsInfo(data);
+                case "UPLOAD_FILE_INIT":
+                    return handleUploadFileInit(data);
+                case "UPLOAD_FILE_CHUNK":
+                    return handleUploadFileChunk(data);
+                case "UPLOAD_FILE_COMPLETE":
+                    return handleUploadFileComplete(data);
+                case "DOWNLOAD_FILE_INIT":
+                    return handleDownloadFileInit(data);
+                case "DOWNLOAD_FILE_CHUNK":
+                    return handleDownloadFileChunk(data);
                 default:
                     return Response.error("Hành động không được hỗ trợ: " + action);
             }
@@ -372,7 +385,8 @@ public class LibraryService {
             sample.setDetails(Collections.singletonList(detail));
 
             InMemoryStore.saveBorrowing(sample);
-            borrowingsStore.put(newId, sample);
+            detail.setBorrowingId(sample.getBorrowingId());
+            borrowingsStore.put(sample.getBorrowingId(), sample);
             myBorrowings.add(sample);
         }
 
@@ -693,6 +707,163 @@ public class LibraryService {
         }
         PaymentConfig.updateBankAccount(bankBin, accountNo, accountName);
         return handleGetPaymentConfig();
+    }
+
+    // ==========================================
+    // CHUNKED TCP SOCKET FILE TRANSFER HANDLERS
+    // ==========================================
+
+    private Response handleGetBookAssetsInfo(Object data) {
+        if (data instanceof Number) {
+            int bookId = ((Number) data).intValue();
+            return Response.success("Lấy thông tin tập tin đính kèm sách", FileStorageService.getBookAssetsInfo(bookId));
+        } else if (data instanceof Map) {
+            Map<?, ?> map = (Map<?, ?>) data;
+            if (map.get("bookId") != null) {
+                int bookId = Integer.parseInt(map.get("bookId").toString());
+                return Response.success("Lấy thông tin tập tin đính kèm sách", FileStorageService.getBookAssetsInfo(bookId));
+            }
+        }
+        return Response.success("Lấy danh sách tập tin đính kèm thư viện", FileStorageService.getAllBooksAssetsSummary());
+    }
+
+    private Response handleUploadFileInit(Object data) {
+        if (data == null) return Response.error("Thiếu dữ liệu khởi tạo tải lên.");
+        Map<?, ?> map = mapper.convertValue(data, Map.class);
+        int bookId = Integer.parseInt(map.get("bookId").toString());
+        String assetType = map.get("assetType") != null ? map.get("assetType").toString() : "EBOOK";
+        String fileName = map.get("fileName") != null ? map.get("fileName").toString() : "file.bin";
+        long totalSize = map.get("totalSize") != null ? Long.parseLong(map.get("totalSize").toString()) : 0L;
+        int totalChunks = map.get("totalChunks") != null ? Integer.parseInt(map.get("totalChunks").toString()) : 1;
+
+        if (bookId <= 0) {
+            return Response.error("Mã sách không hợp lệ.");
+        }
+        if (totalSize <= 0 || totalSize > FileStorageService.MAX_FILE_SIZE) {
+            return Response.error("Kích thước tệp vượt giới hạn cho phép (Tối đa 10 MB).");
+        }
+
+        FileStorageService.UploadSession session = FileStorageService.initUploadSession(bookId, assetType, fileName, totalSize, totalChunks);
+        Map<String, Object> res = new HashMap<>();
+        res.put("transferId", session.transferId);
+        res.put("bookId", session.bookId);
+        res.put("assetType", session.assetType);
+        res.put("fileName", session.safeFileName);
+        return Response.success("Sẵn sàng nhận các gói chunk qua TCP Socket", res);
+    }
+
+    private Response handleUploadFileChunk(Object data) {
+        if (data == null) return Response.error("Dữ liệu chunk rỗng.");
+        Map<?, ?> map = mapper.convertValue(data, Map.class);
+        String transferId = map.get("transferId") != null ? map.get("transferId").toString() : "";
+        String dataBase64 = map.get("dataBase64") != null ? map.get("dataBase64").toString() : "";
+        int chunkIndex = map.get("chunkIndex") != null ? Integer.parseInt(map.get("chunkIndex").toString()) : 0;
+
+        FileStorageService.UploadSession session = FileStorageService.getUploadSession(transferId);
+        if (session == null) {
+            return Response.error("Phiên truyền file không tồn tại hoặc đã hết hạn: " + transferId);
+        }
+
+        try {
+            byte[] decoded = Base64.getDecoder().decode(dataBase64);
+            synchronized (session) {
+                if (session.buffer.size() + decoded.length > FileStorageService.MAX_FILE_SIZE) {
+                    return Response.error("Tổng dung lượng vượt ngưỡng 10 MB.");
+                }
+                session.buffer.write(decoded);
+                session.receivedChunks++;
+            }
+            Map<String, Object> res = new HashMap<>();
+            res.put("transferId", transferId);
+            res.put("chunkIndex", chunkIndex);
+            res.put("receivedBytes", session.buffer.size());
+            return Response.success("Đã nhận chunk #" + (chunkIndex + 1), res);
+        } catch (Exception e) {
+            return Response.error("Lỗi giải mã dữ liệu chunk: " + e.getMessage());
+        }
+    }
+
+    private Response handleUploadFileComplete(Object data) {
+        String transferId = "";
+        if (data instanceof Map) {
+            Object tid = ((Map<?, ?>) data).get("transferId");
+            if (tid != null) transferId = tid.toString();
+        } else if (data != null) {
+            transferId = data.toString();
+        }
+        FileStorageService.UploadSession session = FileStorageService.getUploadSession(transferId);
+        if (session == null) {
+            return Response.error("Không tìm thấy phiên upload: " + transferId);
+        }
+        int bookId = session.bookId;
+        String assetType = session.assetType;
+
+        File saved = FileStorageService.completeUploadSession(transferId);
+        if (saved == null || !saved.exists()) {
+            return Response.error("Không thể lưu file lên kho máy chủ.");
+        }
+
+        String label = "COVER".equals(assetType) ? "ảnh bìa" : "E-Book";
+        ChatManager.broadcast(new ChatMessage("SYSTEM", "Hệ thống", "SYSTEM",
+                "📁 Sách #" + bookId + " vừa được tải lên " + label + " mới qua TCP Socket.", "SYNC_BOOKS"));
+        return Response.success("Tải lên " + label + " thành công!", FileStorageService.getBookAssetsInfo(bookId));
+    }
+
+    private Response handleDownloadFileInit(Object data) {
+        if (data == null) return Response.error("Thiếu yêu cầu tải file.");
+        Map<?, ?> map = mapper.convertValue(data, Map.class);
+        int bookId = Integer.parseInt(map.get("bookId").toString());
+        String assetType = map.get("assetType") != null ? map.get("assetType").toString() : "EBOOK";
+
+        try {
+            FileStorageService.DownloadSession session = FileStorageService.initDownloadSession(bookId, assetType);
+            if (session == null) {
+                return Response.error("Sách #" + bookId + " chưa có " + ("COVER".equalsIgnoreCase(assetType) ? "ảnh bìa" : "tài liệu E-Book") + " trên máy chủ.");
+            }
+            Map<String, Object> res = new HashMap<>();
+            res.put("transferId", session.transferId);
+            res.put("bookId", session.bookId);
+            res.put("assetType", session.assetType);
+            res.put("fileName", session.fileName);
+            res.put("totalSize", session.data.length);
+            res.put("chunkSize", session.chunkSize);
+            res.put("totalChunks", session.totalChunks);
+            return Response.success("Sẵn sàng truyền tải file qua TCP Socket", res);
+        } catch (Exception e) {
+            return Response.error("Lỗi đọc file từ máy chủ: " + e.getMessage());
+        }
+    }
+
+    private Response handleDownloadFileChunk(Object data) {
+        if (data == null) return Response.error("Thiếu thông tin chunk cần tải.");
+        Map<?, ?> map = mapper.convertValue(data, Map.class);
+        String transferId = map.get("transferId") != null ? map.get("transferId").toString() : "";
+        int chunkIndex = map.get("chunkIndex") != null ? Integer.parseInt(map.get("chunkIndex").toString()) : 0;
+
+        FileStorageService.DownloadSession session = FileStorageService.getDownloadSession(transferId);
+        if (session == null) {
+            return Response.error("Phiên tải file không tồn tại hoặc đã kết thúc.");
+        }
+        if (chunkIndex < 0 || chunkIndex >= session.totalChunks) {
+            return Response.error("Chỉ số chunk không hợp lệ: " + chunkIndex);
+        }
+
+        int offset = chunkIndex * session.chunkSize;
+        int len = Math.min(session.chunkSize, session.data.length - offset);
+        byte[] slice = Arrays.copyOfRange(session.data, offset, offset + len);
+        boolean isLast = (chunkIndex == session.totalChunks - 1);
+        if (isLast) {
+            FileStorageService.removeDownloadSession(transferId);
+        }
+
+        Map<String, Object> res = new HashMap<>();
+        res.put("transferId", transferId);
+        res.put("chunkIndex", chunkIndex);
+        res.put("totalChunks", session.totalChunks);
+        res.put("bytesRead", len);
+        res.put("dataBase64", Base64.getEncoder().encodeToString(slice));
+        res.put("isLast", isLast);
+        return Response.success("Chunk " + (chunkIndex + 1) + "/" + session.totalChunks, res);
     }
 
     private Response handleGetStats() {

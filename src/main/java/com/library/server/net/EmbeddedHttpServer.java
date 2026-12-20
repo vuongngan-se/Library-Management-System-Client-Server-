@@ -9,6 +9,7 @@ import com.library.common.model.Reader;
 import com.library.common.protocol.NetworkUtils;
 import com.library.common.protocol.VietQRUtils;
 import com.library.server.dao.InMemoryStore;
+import com.library.server.service.FileStorageService;
 import com.library.server.service.PaymentConfig;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
@@ -32,13 +33,29 @@ import java.util.stream.Collectors;
 public class EmbeddedHttpServer {
     public static final int HTTP_PORT = 8080;
     private static final ObjectMapper mapper = NetworkUtils.getMapper();
+    private final int port;
+    private volatile int actualPort;
     private HttpServer server;
     private volatile boolean running = false;
+
+    public EmbeddedHttpServer() {
+        this(HTTP_PORT);
+    }
+
+    public EmbeddedHttpServer(int port) {
+        this.port = port;
+    }
+
+    public int getPort() {
+        if (actualPort > 0) return actualPort;
+        return port > 0 ? port : HTTP_PORT;
+    }
 
     public synchronized void start() {
         if (running) return;
         try {
-            server = HttpServer.create(new InetSocketAddress(HTTP_PORT), 0);
+            server = HttpServer.create(new InetSocketAddress(port), 0);
+            actualPort = server.getAddress().getPort();
             server.setExecutor(Executors.newFixedThreadPool(6));
 
             // Đăng ký các Web Handlers
@@ -46,6 +63,9 @@ public class EmbeddedHttpServer {
             server.createContext("/pay", new PayFineWebHandler());
             server.createContext("/api/stats", new StatsApiHandler());
             server.createContext("/api/books", new BooksApiHandler());
+            server.createContext("/api/books/assets", new BookAssetsApiHandler());
+            server.createContext("/api/books/cover", new BookFileServeHandler("COVER"));
+            server.createContext("/api/books/ebook", new BookFileServeHandler("EBOOK"));
             server.createContext("/api/sessions", new SessionsApiHandler());
             server.createContext("/api/ai-chat", new AiChatApiHandler());
             server.createContext("/api/fines/status", new FineStatusApiHandler());
@@ -53,7 +73,7 @@ public class EmbeddedHttpServer {
 
             server.start();
             running = true;
-            System.out.println("[HTTP Web Server] Đã kích hoạt Cổng Web Di Động tại http://localhost:" + HTTP_PORT + " (Cổng HTTP: " + HTTP_PORT + ")");
+            System.out.println("[HTTP Web Server] Đã kích hoạt Cổng Web Di Động tại http://localhost:" + getPort() + " (Cổng HTTP: " + getPort() + ")");
         } catch (IOException e) {
             System.err.println("[HTTP Web Server] Không thể khởi động cổng HTTP " + HTTP_PORT + ": " + e.getMessage());
         }
@@ -169,6 +189,57 @@ public class EmbeddedHttpServer {
 
             String json = mapper.writeValueAsString(list);
             sendResponse(exchange, 200, "application/json; charset=UTF-8", json);
+        }
+    }
+
+    /**
+     * REST API trả về bản đồ thông tin ảnh bìa / E-Book của toàn bộ sách
+     */
+    private static class BookAssetsApiHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            exchange.getResponseHeaders().add("Access-Control-Allow-Origin", "*");
+            String json = mapper.writeValueAsString(FileStorageService.getAllBooksAssetsSummary());
+            sendResponse(exchange, 200, "application/json; charset=UTF-8", json);
+        }
+    }
+
+    /**
+     * HTTP Handler phục vụ Ảnh bìa sách và Tải/Đọc trực tiếp E-Book PDF trên điện thoại
+     */
+    private static class BookFileServeHandler implements HttpHandler {
+        private final String assetType;
+
+        public BookFileServeHandler(String assetType) {
+            this.assetType = assetType;
+        }
+
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            exchange.getResponseHeaders().add("Access-Control-Allow-Origin", "*");
+            Map<String, String> params = parseQueryParams(exchange.getRequestURI().getQuery());
+            int bookId = parseIntSafe(params.get("bookId"));
+            java.io.File file = bookId > 0 ? FileStorageService.findAssetFile(bookId, assetType) : null;
+            if (file == null || !file.exists()) {
+                sendResponse(exchange, 404, "text/plain; charset=UTF-8", "File not found for book #" + bookId);
+                return;
+            }
+            byte[] bytes = java.nio.file.Files.readAllBytes(file.toPath());
+            String lower = file.getName().toLowerCase();
+            String contentType = "COVER".equals(assetType)
+                    ? (lower.endsWith(".jpg") || lower.endsWith(".jpeg") ? "image/jpeg" : "image/png")
+                    : (lower.endsWith(".pdf") ? "application/pdf" : "application/octet-stream");
+
+            exchange.getResponseHeaders().set("Content-Type", contentType);
+            if ("EBOOK".equals(assetType)) {
+                FileStorageService.BookAssetsInfo meta = FileStorageService.getBookAssetsInfo(bookId);
+                String fname = meta.ebookFileName != null ? meta.ebookFileName : ("ebook_" + bookId + ".pdf");
+                exchange.getResponseHeaders().set("Content-Disposition", "inline; filename=\"" + fname + "\"");
+            }
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
         }
     }
 
@@ -529,6 +600,7 @@ public class EmbeddedHttpServer {
                 "  </div>\n" +
                 "  <script>\n" +
                 "    let allBooks = [];\n" +
+                "    let bookAssetsMap = {};\n" +
                 "    async function loadStats() {\n" +
                 "      try {\n" +
                 "        const res = await fetch('/api/stats');\n" +
@@ -541,8 +613,9 @@ public class EmbeddedHttpServer {
                 "    }\n" +
                 "    async function loadBooks() {\n" +
                 "      try {\n" +
-                "        const res = await fetch('/api/books');\n" +
+                "        const [res, assetRes] = await Promise.all([fetch('/api/books'), fetch('/api/books/assets')]);\n" +
                 "        allBooks = await res.json();\n" +
+                "        if (assetRes.ok) { bookAssetsMap = await assetRes.json(); }\n" +
                 "        renderBooks(allBooks);\n" +
                 "      } catch(e){ console.error(e); }\n" +
                 "    }\n" +
@@ -556,12 +629,19 @@ public class EmbeddedHttpServer {
                 "      el.innerHTML = list.map(b => {\n" +
                 "        const avail = b.availableQuantity > 0;\n" +
                 "        const badge = avail ? `<span class=\"book-badge badge-avail\">Còn ${b.availableQuantity}/${b.quantity} bản</span>` : '<span class=\"book-badge badge-empty\">Đã hết</span>';\n" +
+                "        const meta = bookAssetsMap[b.bookId] || bookAssetsMap[String(b.bookId)];\n" +
+                "        const iconHtml = (meta && meta.hasCover)\n" +
+                "          ? `<img src=\"/api/books/cover?bookId=${b.bookId}\" style=\"width:44px;height:58px;object-fit:cover;border-radius:6px;flex-shrink:0;border:1px solid #cbd5e1;\" alt=\"cover\">`\n" +
+                "          : `<div class=\"book-icon\">📖</div>`;\n" +
+                "        const ebookBtn = (meta && meta.hasEbook)\n" +
+                "          ? `<a href=\"/api/books/ebook?bookId=${b.bookId}\" target=\"_blank\" style=\"display:inline-block;margin-left:6px;padding:2px 9px;border-radius:12px;font-size:11px;font-weight:600;background:#e0e7ff;color:#4338ca;text-decoration:none;\">📥 Đọc E-Book PDF</a>`\n" +
+                "          : '';\n" +
                 "        return `<div class=\"book-card\">\n" +
-                "          <div class=\"book-icon\">📖</div>\n" +
+                "          ${iconHtml}\n" +
                 "          <div class=\"book-info\">\n" +
                 "            <div class=\"book-title\" title=\"${b.title}\">${b.title}</div>\n" +
                 "            <div class=\"book-author\">Tác giả: ${b.author || 'N/A'} • ${b.categoryName || 'Chung'}</div>\n" +
-                "            <div>${badge}</div>\n" +
+                "            <div>${badge}${ebookBtn}</div>\n" +
                 "          </div>\n" +
                 "        </div>`;\n" +
                 "      }).join('');\n" +

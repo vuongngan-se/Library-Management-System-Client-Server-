@@ -22,11 +22,15 @@ public class EmbeddedHttpServerTest {
 
     @BeforeEach
     void setUp() {
-        httpServer = new EmbeddedHttpServer();
+        httpServer = new EmbeddedHttpServer(0);
         httpServer.start();
         httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(2))
                 .build();
+    }
+
+    private String baseUrl() {
+        return "http://localhost:" + httpServer.getPort();
     }
 
     @AfterEach
@@ -39,7 +43,7 @@ public class EmbeddedHttpServerTest {
     @Test
     void testRootWebPortalEndpoint() throws Exception {
         HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create("http://localhost:8080/"))
+                .uri(URI.create(baseUrl() + "/"))
                 .GET()
                 .build();
 
@@ -53,7 +57,7 @@ public class EmbeddedHttpServerTest {
     @Test
     void testApiStatsEndpoint() throws Exception {
         HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create("http://localhost:8080/api/stats"))
+                .uri(URI.create(baseUrl() + "/api/stats"))
                 .GET()
                 .build();
 
@@ -67,7 +71,7 @@ public class EmbeddedHttpServerTest {
     @Test
     void testApiBooksEndpoint() throws Exception {
         HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create("http://localhost:8080/api/books?search=Java"))
+                .uri(URI.create(baseUrl() + "/api/books?search=Java"))
                 .GET()
                 .build();
 
@@ -80,7 +84,7 @@ public class EmbeddedHttpServerTest {
     @Test
     void testApiAiChatEndpoint() throws Exception {
         HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create("http://localhost:8080/api/ai-chat?query=Clean%20Code"))
+                .uri(URI.create(baseUrl() + "/api/ai-chat?query=Clean%20Code"))
                 .GET()
                 .build();
 
@@ -101,7 +105,7 @@ public class EmbeddedHttpServerTest {
 
         // 2. Truy cập trang HTML checkout /pay với token hợp lệ
         HttpRequest payPageReq = HttpRequest.newBuilder()
-                .uri(URI.create("http://localhost:8080/pay?fineId=" + fineId + "&token=" + session.token))
+                .uri(URI.create(baseUrl() + "/pay?fineId=" + fineId + "&token=" + session.token))
                 .GET()
                 .build();
         HttpResponse<String> payPageResp = httpClient.send(payPageReq, HttpResponse.BodyHandlers.ofString());
@@ -111,7 +115,7 @@ public class EmbeddedHttpServerTest {
 
         // 3. Truy cập /pay với token sai -> Phải từ chối 403
         HttpRequest badTokenReq = HttpRequest.newBuilder()
-                .uri(URI.create("http://localhost:8080/pay?fineId=" + fineId + "&token=WRONG_TOKEN"))
+                .uri(URI.create(baseUrl() + "/pay?fineId=" + fineId + "&token=WRONG_TOKEN"))
                 .GET()
                 .build();
         HttpResponse<String> badTokenResp = httpClient.send(badTokenReq, HttpResponse.BodyHandlers.ofString());
@@ -119,7 +123,7 @@ public class EmbeddedHttpServerTest {
 
         // 4. Kiểm tra /api/fines/status ban đầu là UNPAID
         HttpRequest statusReq = HttpRequest.newBuilder()
-                .uri(URI.create("http://localhost:8080/api/fines/status?fineId=" + fineId))
+                .uri(URI.create(baseUrl() + "/api/fines/status?fineId=" + fineId))
                 .GET()
                 .build();
         HttpResponse<String> statusResp = httpClient.send(statusReq, HttpResponse.BodyHandlers.ofString());
@@ -129,7 +133,7 @@ public class EmbeddedHttpServerTest {
         // 5. Gửi POST /api/fines/pay để xác nhận thanh toán từ điện thoại
         String jsonBody = "{\"fineId\":" + fineId + ",\"token\":\"" + session.token + "\",\"method\":\"QR_MOBILE\"}";
         HttpRequest payApiReq = HttpRequest.newBuilder()
-                .uri(URI.create("http://localhost:8080/api/fines/pay"))
+                .uri(URI.create(baseUrl() + "/api/fines/pay"))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
                 .build();
@@ -141,6 +145,39 @@ public class EmbeddedHttpServerTest {
         Fine updated = InMemoryStore.findFineById(fineId);
         assertNotNull(updated);
         assertEquals("PAID", updated.getStatus());
+    }
+
+    @Test
+    void testBookCoverAndEbookHttpEndpoints() throws Exception {
+        // 1. Kiểm tra API danh sách tài nguyên sách
+        HttpRequest assetsReq = HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl() + "/api/books/assets"))
+                .GET()
+                .build();
+        HttpResponse<String> assetsResp = httpClient.send(assetsReq, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, assetsResp.statusCode());
+        assertTrue(assetsResp.body().contains("101") && assetsResp.body().contains("hasEbook"));
+
+        // 2. Kiểm tra tải ảnh bìa mẫu qua HTTP
+        HttpRequest coverReq = HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl() + "/api/books/cover?bookId=101"))
+                .GET()
+                .build();
+        HttpResponse<byte[]> coverResp = httpClient.send(coverReq, HttpResponse.BodyHandlers.ofByteArray());
+        assertEquals(200, coverResp.statusCode());
+        assertTrue(coverResp.headers().firstValue("Content-Type").orElse("").contains("image/png"));
+        assertTrue(coverResp.body().length > 100);
+
+        // 3. Kiểm tra tải E-Book PDF mẫu qua HTTP
+        HttpRequest ebookReq = HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl() + "/api/books/ebook?bookId=101"))
+                .GET()
+                .build();
+        HttpResponse<byte[]> ebookResp = httpClient.send(ebookReq, HttpResponse.BodyHandlers.ofByteArray());
+        assertEquals(200, ebookResp.statusCode());
+        assertTrue(ebookResp.headers().firstValue("Content-Type").orElse("").contains("application/pdf"));
+        String pdfHeader = new String(ebookResp.body(), 0, Math.min(8, ebookResp.body().length));
+        assertTrue(pdfHeader.startsWith("%PDF-1.4"));
     }
 }
 

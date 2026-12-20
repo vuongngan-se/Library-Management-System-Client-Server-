@@ -14,6 +14,7 @@ public class InMemoryStore {
     private static final Map<Integer, Book> books = new ConcurrentHashMap<>();
     private static final Map<Integer, Reader> readers = new ConcurrentHashMap<>();
     private static final Map<Integer, Borrowing> borrowings = new ConcurrentHashMap<>();
+    private static final Set<Integer> fallbackBorrowingIds = ConcurrentHashMap.newKeySet();
     private static final Map<Integer, Fine> fines = new ConcurrentHashMap<>();
     private static final Map<Integer, Reservation> reservations = new ConcurrentHashMap<>();
 
@@ -763,6 +764,18 @@ public class InMemoryStore {
                         list.add(bo);
                     }
                     if (!list.isEmpty()) {
+                        if (!fallbackBorrowingIds.isEmpty()) {
+                            Set<Integer> sqlIds = new HashSet<>();
+                            for (Borrowing item : list) {
+                                sqlIds.add(item.getBorrowingId());
+                            }
+                            for (Integer fbId : fallbackBorrowingIds) {
+                                Borrowing memB = borrowings.get(fbId);
+                                if (memB != null && !sqlIds.contains(fbId)) {
+                                    list.add(0, memB);
+                                }
+                            }
+                        }
                         return list;
                     }
                 }
@@ -774,6 +787,9 @@ public class InMemoryStore {
     }
 
     public static Borrowing findBorrowingById(int borrowingId) {
+        if (fallbackBorrowingIds.contains(borrowingId)) {
+            return borrowings.get(borrowingId);
+        }
         if (!DatabaseConfig.isInMemoryMode()) {
             try (Connection conn = DatabaseConfig.getConnection()) {
                 if (conn != null) {
@@ -857,7 +873,10 @@ public class InMemoryStore {
                 e.printStackTrace();
             }
         }
-        if (b.getBorrowingId() <= 0) {
+        if (!DatabaseConfig.isInMemoryMode()) {
+            b.setBorrowingId(100_000 + borrowingIdSeq.incrementAndGet());
+            fallbackBorrowingIds.add(b.getBorrowingId());
+        } else if (b.getBorrowingId() <= 0) {
             b.setBorrowingId(borrowingIdSeq.incrementAndGet());
         }
         borrowings.put(b.getBorrowingId(), b);
@@ -890,7 +909,7 @@ public class InMemoryStore {
     }
 
     public static boolean renewBorrowing(int borrowingId, int extraDays) {
-        if (!DatabaseConfig.isInMemoryMode()) {
+        if (!DatabaseConfig.isInMemoryMode() && !fallbackBorrowingIds.contains(borrowingId)) {
             try (Connection conn = DatabaseConfig.getConnection()) {
                 if (conn != null) {
                     String sql = "UPDATE borrowings SET due_date = DATE_ADD(due_date, INTERVAL ? DAY) WHERE borrowing_id = ? AND status = 'BORROWED'";

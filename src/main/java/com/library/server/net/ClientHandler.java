@@ -113,7 +113,12 @@ public class ClientHandler implements Runnable {
                 }
 
                 // 1. Kiểm tra Rate Limiting & DoS Protection (Chống spam request)
-                if (NetworkSimulationConfig.isRateLimitEnabled()) {
+                String reqAction = request.getAction();
+                boolean isAuthenticatedChunkTransfer = ("UPLOAD_FILE_CHUNK".equals(reqAction) || "DOWNLOAD_FILE_CHUNK".equals(reqAction))
+                        && ClientSessionManager.getSession(sessionId) != null
+                        && !"GUEST".equalsIgnoreCase(ClientSessionManager.getSession(sessionId).getRole());
+
+                if (NetworkSimulationConfig.isRateLimitEnabled() && !isAuthenticatedChunkTransfer) {
                     long now = System.currentTimeMillis();
                     if (now - windowStartMillis > 1000) {
                         windowStartMillis = now;
@@ -165,29 +170,32 @@ public class ClientHandler implements Runnable {
                     } catch (Exception ignored) {}
                 }
 
-                if ("REGISTER_CHAT_LISTENER".equals(request.getAction())) {
-                    String username = request.getData() != null ? request.getData().toString() : "Anonymous";
-                    com.library.common.model.ClientSession session = ClientSessionManager.getSession(sessionId);
-                    String role = session != null ? session.getRole() : "STAFF";
-                    if ("ADMIN".equalsIgnoreCase(role) || "STAFF".equalsIgnoreCase(role)) {
-                        ChatManager.registerListener(sessionId, username, dos);
+                synchronized (dos) {
+                    if ("REGISTER_CHAT_LISTENER".equals(request.getAction())) {
+                        String username = request.getData() != null ? request.getData().toString().trim() : "Anonymous";
+                        User dbUser = !username.isEmpty() ? com.library.server.dao.InMemoryStore.findUserByUsername(username) : null;
+                        com.library.common.model.ClientSession session = ClientSessionManager.getSession(sessionId);
+                        String role = (dbUser != null && dbUser.getRole() != null)
+                                ? dbUser.getRole()
+                                : (session != null && !"GUEST".equalsIgnoreCase(session.getRole()) ? session.getRole() : "USER");
+                        ChatManager.registerListener(sessionId, username, role, dos);
                         ClientSessionManager.updateUser(sessionId, username, "Chat Listener (" + username + ")", role);
                     }
-                }
 
-                // Phản hồi kết quả: Nếu Request đến được mã hóa thì Response gửi về cũng được mã hóa AES
-                if (wasEncrypted) {
-                    try {
-                        String respJson = NetworkUtils.getMapper().writeValueAsString(response);
-                        String encResp = CryptoUtils.encryptAes(respJson, sessionAesKey);
-                        Response encEnvelope = new Response(response.getStatus(), "ENCRYPTED", encResp);
-                        NetworkUtils.sendJson(dos, encEnvelope);
-                    } catch (Exception e) {
-                        System.err.println("[" + sessionId + "] Lỗi mã hóa phản hồi: " + e.getMessage());
-                        NetworkUtils.sendJson(dos, Response.error("Lỗi mã hóa phản hồi"));
+                    // Phản hồi kết quả: Nếu Request đến được mã hóa thì Response gửi về cũng được mã hóa AES
+                    if (wasEncrypted) {
+                        try {
+                            String respJson = NetworkUtils.getMapper().writeValueAsString(response);
+                            String encResp = CryptoUtils.encryptAes(respJson, sessionAesKey);
+                            Response encEnvelope = new Response(response.getStatus(), "ENCRYPTED", encResp);
+                            NetworkUtils.sendJson(dos, encEnvelope);
+                        } catch (Exception e) {
+                            System.err.println("[" + sessionId + "] Lỗi mã hóa phản hồi: " + e.getMessage());
+                            NetworkUtils.sendJson(dos, Response.error("Lỗi mã hóa phản hồi"));
+                        }
+                    } else {
+                        NetworkUtils.sendJson(dos, response);
                     }
-                } else {
-                    NetworkUtils.sendJson(dos, response);
                 }
             }
         } catch (IOException e) {

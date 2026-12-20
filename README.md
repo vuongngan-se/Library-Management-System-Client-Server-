@@ -82,8 +82,8 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
 
 7. **Cổng Web Di Động Tích Hợp (Embedded HTTP Server - Cổng 8080), REST API & Mã QR**:
    - Máy chủ tích hợp sẵn Web Server nội bộ (sử dụng `com.sun.net.httpserver.HttpServer`) chạy độc lập trên cổng `8080`.
-   - Cung cấp trang Web Responsive HTML5/CSS3 tương thích hoàn hảo với điện thoại Smartphone (tra cứu danh mục sách, kiểm tra tồn kho khả dụng, hỏi Trợ lý AI, thanh toán tiền phạt QR và xem số socket đang online) mà **không cần cài đặt JavaFX Client**.
-   - Cung cấp các endpoint REST API & Web: `/`, `/pay`, `/api/stats`, `/api/books`, `/api/sessions`, `/api/ai-chat`, `/api/fines/status` và `/api/fines/pay`.
+   - Cung cấp trang Web Responsive HTML5/CSS3 tương thích hoàn hảo với điện thoại Smartphone (tra cứu danh mục sách, xem ảnh bìa, tải E-Book PDF, kiểm tra tồn kho khả dụng, hỏi Trợ lý AI, thanh toán tiền phạt QR và xem số socket đang online) mà **không cần cài đặt JavaFX Client**.
+   - Cung cấp các endpoint REST API & Web: `/`, `/pay`, `/api/stats`, `/api/books`, `/api/books/assets`, `/api/books/cover`, `/api/books/ebook`, `/api/sessions`, `/api/ai-chat`, `/api/fines/status` và `/api/fines/pay`.
    - Tích hợp thư viện `ZXing` tạo **Mã QR Code** động chứa đường dẫn LAN của Server: Người dùng chỉ cần đưa camera điện thoại quét mã QR là mở được trang Web hoặc Cổng Thanh Toán Di Động ngay lập tức.
 
 8. **Trợ Lý AI Chatbot Tra Cứu Sách Thông Minh (SmartLib AI Assistant - Hybrid Architecture)**:
@@ -110,9 +110,15 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
     - Bảng giám sát chi tiết danh sách tất cả các Socket Client đang kết nối: Session ID, Địa chỉ IP, Cổng Port, Tên đăng nhập, Vai trò, Thời gian kết nối, Tổng số Request đã thực hiện, Lệnh mạng gần nhất.
     - Tính năng **"⛔ Ngắt kết nối Client (Kick Session)"**: Cho phép Quản trị viên đóng Socket của một Client bất kỳ từ xa.
 
-12. **Kênh Chat Nội Bộ & Phát Sóng Sự Kiện Đa Luồng (Live Event Broadcast)**:
-    - Kênh giao tiếp thời gian thực dành cho nhân viên thủ thư và quản trị viên qua Socket riêng (`ChatClientListener`).
-    - Hệ thống tự động phát sóng (Broadcast) các sự kiện kho sách theo thời gian thực tới tất cả các Client đang mở (Sự kiện mượn sách mới, trả sách, hoàn tất đặt trước, thông báo quá hạn,...).
+12. **Kênh Chat Nội Bộ & Phát Sóng Sự Kiện Đa Luồng Theo Vai Trò (Role-Based Live Event Broadcast)**:
+    - Kênh lắng nghe thời gian thực qua Socket riêng (`ChatClientListener` - `REGISTER_CHAT_LISTENER`) tự động nhận diện vai trò thực tế của người dùng trên `ChatManager`:
+      - **`ADMIN` & `STAFF`**: Nhận toàn bộ tin nhắn chat nội bộ ca trực (`CHAT`) và sự kiện hệ thống (`SYSTEM`, `SYNC_*`).
+      - **`USER` (Độc giả)**: Tự động nhận các sự kiện đồng bộ thời gian thực (`SYNC_BOOKS`, `SYNC_FINES`, `SYNC_RESERVATIONS`, `SYNC_READERS`) để cập nhật kho sách/trạng thái thanh toán QR tức thì, đồng thời lọc bỏ hoàn toàn tin nhắn chat nội bộ của nhân viên.
+
+13. **Truyền Tải Tệp Tin Nhị Phân Qua TCP Socket (Chunked File Streaming - E-Book PDF & Ảnh Bìa Sách)**:
+    - **Quản lý lưu trữ tập trung (`FileStorageService`)**: Lưu trữ ảnh bìa sách (`covers/`) và bản đọc thử E-Book PDF (`ebooks/`) tại thư mục `library_files/` trên Server; tự động khởi tạo bộ ảnh bìa PNG và tài liệu PDF 1.4 mẫu nhiều trang cho các đầu sách mặc định.
+    - **Giao thức Streaming phân mảnh (`UPLOAD_FILE_INIT`, `UPLOAD_FILE_CHUNK`, `UPLOAD_FILE_COMPLETE`, `DOWNLOAD_FILE_INIT`, `DOWNLOAD_FILE_CHUNK`, `GET_BOOK_ASSETS_INFO`)**: Chia nhỏ tệp tin thành các chunk (`2 KB` - `32 KB` theo kích thước tệp), truyền tải an toàn qua kênh TCP Socket có hỗ trợ mã hóa **AES-256**, được ghi nhận trực quan trên **Mini-Wireshark (`PacketInspector`)** và miễn đếm ngưỡng giới hạn DoS 15 req/s cho các chunk đã xác thực.
+    - **Hiển thị trực quan trên JavaFX & Mobile Web Portal**: Thanh tiến trình (`ProgressBar`) cùng tốc độ truyền thực tế (`KB/s`) ngay trên giao diện, đồng thời cấp phát trực tiếp ảnh bìa và E-Book PDF qua HTTP `/api/books/cover` & `/api/books/ebook` trên Cổng Web Di Động.
 
 ---
 
@@ -129,11 +135,12 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
 3. **Cổng Độc Giả (USER Portal - "Sách Của Tôi")**:
    - Giao diện thiết kế riêng cho bạn đọc: Bảng tổng hợp các sách mình đang mượn, ngày mượn, hạn trả và số ngày còn lại.
    - Nút **"Gia hạn sách trực tuyến" (+7 ngày)**: Độc giả tự gia hạn sách mượn trực tiếp mà không cần đến quầy thủ thư.
-   - Nút **"💳 Thanh toán QR Phạt"**: Cho phép độc giả tự tạo mã QR thanh toán trực tuyến cho phiếu mượn có phát sinh tiền phạt.
+   - Nút **"📥 Tải E-Book PDF"** & **"💳 Thanh toán QR Phạt"**: Cho phép độc giả tải bản đọc E-Book PDF trực tiếp qua TCP Socket hoặc tạo mã QR thanh toán trực tuyến cho phiếu mượn có phát sinh tiền phạt.
 
-4. **Quản Lý Danh Mục Sách (Book Management)**:
+4. **Quản Lý Danh Mục Sách & Tài Nguyên Số (Book Management & Digital Assets)**:
    - Thêm, sửa, xóa đầu sách với đầy đủ thuộc tính: Mã sách, Tiêu đề, Tác giả, Thể loại, Năm xuất bản, Mã ISBN, Tổng số lượng và Số lượng khả dụng (`availableCopies`).
    - Tìm kiếm sách thời gian thực theo từ khóa Tiêu đề, Tác giả hoặc Thể loại.
+   - **Xem trước Ảnh bìa & Truyền tải E-Book qua Socket**: Hỗ trợ Thủ thư/Admin tải lên ảnh bìa (`PNG/JPG`) và file `E-Book PDF` lên Server qua TCP Socket phân mảnh; mọi tài khoản (bao gồm Độc giả `USER`) đều xem được ảnh bìa và tải E-Book kèm thanh tiến trình tốc độ `KB/s`.
 
 5. **Quản Lý Độc Giả (Reader Management)**:
    - Quản lý hồ sơ độc giả: Mã thẻ, Họ tên, Số điện thoại, Email, Địa chỉ, Ngày tạo thẻ và Trạng thái thẻ (`ACTIVE`, `SUSPENDED`).
@@ -213,11 +220,12 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
     │   │       │   ├── ClientHandler.java       # Xử lý đa luồng từng kết nối, Bắt tay RSA, Giải mã AES, Rate Limiting
     │   │       │   ├── ClientSessionManager.java# Quản lý danh sách các Socket Client đang trực tuyến
     │   │       │   ├── DiscoveryServer.java     # UDP Server: Lắng nghe broadcast cổng 8889 và trả lời IP/Port
-    │   │       │   ├── EmbeddedHttpServer.java  # HTTP Server: Cấp phát Web Portal, Checkout QR (/pay) & REST API cổng 8080
-    │   │       │   ├── ChatManager.java         # Quản lý phòng chat và phát sóng sự kiện đa luồng
+    │   │       │   ├── EmbeddedHttpServer.java  # HTTP Server: Cấp phát Web Portal, Ảnh bìa/E-Book (/api/books/*), Checkout QR (/pay) & REST API cổng 8080
+    │   │       │   ├── ChatManager.java         # Quản lý phòng chat và phát sóng sự kiện đa luồng theo vai trò
     │   │       │   └── NetworkSimulationConfig.java # Cấu hình độ trễ mạng giả lập & chống DoS
     │   │       └── service/
-    │   │           ├── LibraryService.java      # Xử lý toàn bộ logic nghiệp vụ thư viện
+    │   │           ├── LibraryService.java      # Xử lý toàn bộ logic nghiệp vụ thư viện & truyền tải chunked file
+    │   │           ├── FileStorageService.java  # Lưu trữ Ảnh bìa/E-Book PDF, sinh tệp mẫu & phiên upload/download phân mảnh
     │   │           ├── PaymentConfig.java       # Cấu hình tài khoản VietQR nhận tiền & phiên giao dịch QR Pay
     │   │           ├── AiChatbotService.java    # Xử lý ngôn ngữ tự nhiên (NLP) & tra cứu sách thông minh cho AI
     │   │           └── GeminiApiClient.java     # Kết nối Google Gemini API (REST v1beta) & quản lý Key
@@ -230,7 +238,7 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
     │           ├── LoginView.fxml               # Màn hình Đăng nhập, Đăng ký Độc giả & Dò tìm Server
     │           └── MainView.fxml                # Màn hình chính Dashboard, Quản lý, QR Pay, Chatbot AI & Mini-Wireshark
     │
-    └── test/java/com/library/                   # [BỘ KIỂM THỬ TỰ ĐỘNG - 56/56 TESTS PASS]
+    └── test/java/com/library/                   # [BỘ KIỂM THỬ TỰ ĐỘNG - 60/60 TESTS PASS]
         ├── client/
         │   ├── MainViewLoadTest.java            # Kiểm tra tải và ánh xạ FXML an toàn
         │   ├── net/
@@ -246,7 +254,8 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
             ├── SeedDatabaseTest.java            # Kiểm tra nạp CSDL và cơ chế In-Memory fallback
             ├── net/
             │   ├── DiscoveryNetTest.java        # Kiểm tra mạng UDP Discovery tự động
-            │   └── EmbeddedHttpServerTest.java  # Kiểm tra HTTP Server cổng 8080, Mobile Checkout /pay & REST API (5 tests)
+            │   ├── EmbeddedHttpServerTest.java  # Kiểm tra HTTP Server, Mobile Checkout /pay, Ảnh bìa/E-Book & REST API (6 tests)
+            │   └── SocketFileTransferAndBroadcastTest.java # Kiểm tra truyền tải file phân mảnh AES & lọc Broadcast theo vai trò (3 tests)
             └── service/
                 ├── AiChatbotServiceTest.java    # 7 bài test NLP AI: Tồn kho, Tác giả, Thể loại, Top sách, Quy chế phạt,...
                 ├── GeminiApiClientTest.java     # 3 bài test Google Gemini API: Key management, Mock handling & Fallback
@@ -378,11 +387,21 @@ Dưới đây là 7 kịch bản demo mẫu thể hiện trọn vẹn toàn bộ
 * **Hiện tượng**:
   - Ngay khi điện thoại bấm xác nhận thanh toán qua HTTP `POST /api/fines/pay`, Server cập nhật CSDL, phát sóng sự kiện `SYNC_FINES` qua TCP Socket, hộp thoại trên máy tính **tự động chuyển sang màu xanh `"✅ THANH TOÁN QR THÀNH CÔNG!"`** và bảng tiền phạt lập tức đổi thành `PAID` theo thời gian thực!
 
+### Kịch bản 10: Truyền Tải Ảnh Bìa Sách & E-Book PDF Qua TCP Socket (Chunked File Streaming)
+* **Thao tác**:
+  1. Đăng nhập tài khoản `admin` hoặc `staff` vào tab **"📚 Quản lý Sách"**, chọn một đầu sách (ví dụ `#101 - Lập trình Java Socket & Mạng máy tính`). Quan sát khung **Tài nguyên Số qua Socket** tự động tải ảnh bìa PNG và hiển thị trạng thái tệp E-Book PDF.
+  2. Thử nhấn **"⬆ Up Ảnh Bìa"** hoặc **"⬆ Up E-Book PDF"** để chọn một tệp ảnh/PDF từ máy tính. Quan sát thanh `ProgressBar` và thông số tốc độ truyền (`KB/s`) cập nhật theo từng chunk.
+  3. Đăng nhập ở một Client thứ hai bằng tài khoản Độc giả (`USER`) hoặc xem trên **Mobile Web Portal (`8080`)**: vào **"📚 Danh mục Sách"** hoặc **"📖 Sách Của Tôi"**, nhấn **"📥 Tải E-Book"** để tải tệp PDF về máy qua TCP Socket (hoặc nhấn **"📥 Đọc E-Book PDF"** trên trình duyệt điện thoại).
+* **Hiện tượng**:
+  - Client tự động chia nhỏ tệp thành các chunk (`2 KB` - `32 KB`), gửi qua các lệnh `UPLOAD_FILE_INIT` ➔ `UPLOAD_FILE_CHUNK` ➔ `UPLOAD_FILE_COMPLETE`.
+  - Server lưu tệp xuống `library_files/` và phát sóng sự kiện `SYNC_BOOKS` qua `ChatManager`: mọi Client đang kết nối (kể cả tài khoản `USER` qua `ChatClientListener`) tự động làm mới ảnh bìa & thông tin E-Book theo thời gian thực.
+  - Trên tab **"🔍 Mạng (Mini-Wireshark)"**, các gói tin chunk hiển thị rõ kích thước và tự động được mã hóa `🔒 AES-256` nếu bật chế độ bảo mật.
+
 ---
 
 ## 🏆 6. Kết Quả Kiểm Thử Tự Động (Automated Test Suite)
 
-Dự án được xây dựng với bộ kiểm thử tự động toàn diện bằng **JUnit 5**, bao phủ toàn bộ các tầng Mạng, Mật mã, Giao thức, Web Server, QR Payment, NLP Chatbot AI và Nghiệp vụ CSDL:
+Dự án được xây dựng với bộ kiểm thử tự động toàn diện bằng **JUnit 5**, bao phủ toàn bộ các tầng Mạng, Mật mã, Giao thức, Truyền tải File Socket, Phát sóng đa luồng, Web Server, QR Payment, NLP Chatbot AI và Nghiệp vụ CSDL:
 
 ```bash
 mvn test
@@ -400,7 +419,8 @@ mvn test
 [INFO] Running com.library.common.protocol.NetworkUtilsTest (2 tests)
 [INFO] Running com.library.common.protocol.VietQRUtilsTest (4 tests)
 [INFO] Running com.library.server.net.DiscoveryNetTest (1 test)
-[INFO] Running com.library.server.net.EmbeddedHttpServerTest (5 tests)
+[INFO] Running com.library.server.net.EmbeddedHttpServerTest (6 tests)
+[INFO] Running com.library.server.net.SocketFileTransferAndBroadcastTest (3 tests)
 [INFO] Running com.library.server.SeedDatabaseTest (1 test)
 [INFO] Running com.library.server.service.AiChatbotServiceTest (7 tests)
 [INFO] Running com.library.server.service.GeminiApiClientTest (3 tests)
@@ -408,10 +428,10 @@ mvn test
 [INFO] 
 [INFO] Results:
 [INFO] 
-[INFO] Tests run: 56, Failures: 0, Errors: 0, Skipped: 0
+[INFO] Tests run: 60, Failures: 0, Errors: 0, Skipped: 0
 [INFO] 
 [INFO] ------------------------------------------------------------------------
 [INFO] BUILD SUCCESS
 [INFO] ------------------------------------------------------------------------
 ```
-🎯 **Kết quả**: **56/56 bài test vượt qua thành công (100% Pass)**.
+🎯 **Kết quả**: **60/60 bài test vượt qua thành công (100% Pass)**.

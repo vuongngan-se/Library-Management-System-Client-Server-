@@ -39,6 +39,8 @@ import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -46,6 +48,7 @@ import java.io.OutputStreamWriter;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.*;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -106,6 +109,7 @@ public class MainController {
     @FXML private TableColumn<Borrowing, Double> colMyFine;
     @FXML private Button btnRenewMyBorrowing;
     @FXML private Button btnPayMyFineQr;
+    @FXML private Button btnDownloadMyEbook;
 
     // Heartbeat Latency Executor
     private ScheduledExecutorService heartbeatExecutor;
@@ -152,6 +156,17 @@ public class MainController {
     @FXML private TextField txtBookYear;
     @FXML private TextField txtBookQuantity;
     @FXML private TextField txtBookIsbn;
+    @FXML private ImageView imgBookCoverPreview;
+    @FXML private Label lblBookAssetStatus;
+    @FXML private Button btnUploadCover;
+    @FXML private Button btnUploadEbook;
+    @FXML private Button btnDownloadEbook;
+    @FXML private HBox boxBookCrudButtons;
+    @FXML private Button btnAddBook;
+    @FXML private Button btnUpdateBook;
+    @FXML private Button btnDeleteBook;
+    @FXML private Button btnQuickReserveBook;
+    private final Map<Integer, Image> coverImageCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     // Readers Module
     @FXML private TableView<Reader> tblReaders;
@@ -344,6 +359,19 @@ public class MainController {
                 btnNavMyBorrowings.setVisible(true);
                 btnNavMyBorrowings.setManaged(true);
             }
+            if (btnNavBooks != null) {
+                btnNavBooks.setText("📖 Kho Sách & E-Book");
+            }
+            if (btnUploadCover != null) { btnUploadCover.setVisible(false); btnUploadCover.setManaged(false); }
+            if (btnUploadEbook != null) { btnUploadEbook.setVisible(false); btnUploadEbook.setManaged(false); }
+            if (boxBookCrudButtons != null) { boxBookCrudButtons.setVisible(false); boxBookCrudButtons.setManaged(false); }
+            if (btnQuickReserveBook != null) { btnQuickReserveBook.setVisible(false); btnQuickReserveBook.setManaged(false); }
+            if (txtBookTitle != null) txtBookTitle.setEditable(false);
+            if (txtBookAuthor != null) txtBookAuthor.setEditable(false);
+            if (txtBookPublisher != null) txtBookPublisher.setEditable(false);
+            if (txtBookYear != null) txtBookYear.setEditable(false);
+            if (txtBookQuantity != null) txtBookQuantity.setEditable(false);
+            if (txtBookIsbn != null) txtBookIsbn.setEditable(false);
             if (txtChatMessage != null) {
                 txtChatMessage.setDisable(true);
                 txtChatMessage.setPromptText("Kênh chat nội bộ chỉ dành riêng cho Quản trị viên và Thủ thư.");
@@ -441,8 +469,14 @@ public class MainController {
         String text = msg.getMessage();
 
         if ("SYNC_BOOKS".equals(type)) {
+            if (selectedBook != null) {
+                coverImageCache.remove(selectedBook.getBookId());
+            }
             if (viewBooks != null && viewBooks.isVisible()) {
                 loadBooksData();
+                if (selectedBook != null) {
+                    loadSelectedBookAssets(selectedBook.getBookId());
+                }
             }
             if (viewDashboard != null && viewDashboard.isVisible()) {
                 loadDashboardData();
@@ -546,6 +580,7 @@ public class MainController {
                 txtBookYear.setText(String.valueOf(newVal.getPublishYear()));
                 txtBookQuantity.setText(String.valueOf(newVal.getQuantity()));
                 txtBookIsbn.setText(newVal.getIsbn());
+                loadSelectedBookAssets(newVal.getBookId());
             }
         });
 
@@ -974,6 +1009,28 @@ public class MainController {
         Map<String, Object> reqData = new HashMap<>();
         reqData.put("borrowingId", selected.getBorrowingId());
         requestAndOpenQrPayment(reqData);
+    }
+
+    @FXML
+    public void handleDownloadMyBorrowingEbook() {
+        if (tblMyBorrowings == null) return;
+        Borrowing selected = tblMyBorrowings.getSelectionModel().getSelectedItem();
+        if (selected == null || selected.getDetails() == null || selected.getDetails().isEmpty()) {
+            showAlert("Thông báo", "Vui lòng chọn một phiếu mượn có sách để tải E-Book PDF!");
+            return;
+        }
+        List<BorrowingDetail> details = selected.getDetails();
+        if (details.size() == 1) {
+            BorrowingDetail d = details.get(0);
+            startEbookDownload(d.getBookId(), d.getBookTitle());
+        } else {
+            ChoiceDialog<BorrowingDetail> choice = new ChoiceDialog<>(details.get(0), details);
+            choice.setTitle("Chọn sách để tải E-Book");
+            choice.setHeaderText("Phiếu mượn #" + selected.getBorrowingId() + " có nhiều đầu sách");
+            choice.setContentText("Chọn sách muốn tải PDF:");
+            Optional<BorrowingDetail> res = choice.showAndWait();
+            res.ifPresent(d -> startEbookDownload(d.getBookId(), d.getBookTitle()));
+        }
     }
 
     @FXML
@@ -1647,6 +1704,352 @@ public class MainController {
         txtBookYear.clear();
         txtBookQuantity.clear();
         txtBookIsbn.clear();
+        if (imgBookCoverPreview != null) imgBookCoverPreview.setImage(null);
+        if (lblBookAssetStatus != null) lblBookAssetStatus.setText("Chọn sách để xem bìa & E-Book");
+    }
+
+    // ==========================================
+    // TCP SOCKET CHUNKED FILE TRANSFER (COVER / EBOOK)
+    // ==========================================
+
+    private void loadSelectedBookAssets(int bookId) {
+        if (imgBookCoverPreview != null) {
+            Image cached = coverImageCache.get(bookId);
+            imgBookCoverPreview.setImage(cached);
+        }
+        if (lblBookAssetStatus != null) {
+            lblBookAssetStatus.setText("Đang kiểm tra kho tài nguyên sách #" + bookId + "...");
+        }
+        new Thread(() -> {
+            try {
+                Response resp = socketClient.sendRequest(new Request("GET_BOOK_ASSETS_INFO", bookId));
+                if ("SUCCESS".equals(resp.getStatus()) && resp.getData() instanceof Map) {
+                    Map<?, ?> info = (Map<?, ?>) resp.getData();
+                    boolean hasCover = Boolean.TRUE.equals(info.get("hasCover"));
+                    boolean hasEbook = Boolean.TRUE.equals(info.get("hasEbook"));
+                    long ebookSize = info.get("ebookSize") instanceof Number ? ((Number) info.get("ebookSize")).longValue() : 0L;
+                    String ebookName = info.get("ebookFileName") != null ? info.get("ebookFileName").toString() : "";
+
+                    StringBuilder statusText = new StringBuilder();
+                    statusText.append(hasCover ? "🖼️ Có ảnh bìa" : "🖼️ Chưa có ảnh bìa");
+                    statusText.append("\n");
+                    if (hasEbook) {
+                        statusText.append(String.format("📄 E-Book: %s (%.1f KB)",
+                                ebookName.isEmpty() ? "PDF" : (ebookName.length() > 22 ? ebookName.substring(0, 20) + "..." : ebookName),
+                                Math.max(0.1, ebookSize / 1024.0)));
+                    } else {
+                        statusText.append("📄 Chưa có E-Book PDF");
+                    }
+
+                    Platform.runLater(() -> {
+                        if (selectedBook != null && selectedBook.getBookId() == bookId && lblBookAssetStatus != null) {
+                            lblBookAssetStatus.setText(statusText.toString());
+                        }
+                    });
+
+                    if (hasCover && !coverImageCache.containsKey(bookId)) {
+                        byte[] coverBytes = downloadBytesSilentlyOverSocket(bookId, "COVER");
+                        if (coverBytes != null && coverBytes.length > 0) {
+                            Image img = new Image(new ByteArrayInputStream(coverBytes));
+                            coverImageCache.put(bookId, img);
+                            Platform.runLater(() -> {
+                                if (selectedBook != null && selectedBook.getBookId() == bookId && imgBookCoverPreview != null) {
+                                    imgBookCoverPreview.setImage(img);
+                                }
+                            });
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+                Platform.runLater(() -> {
+                    if (lblBookAssetStatus != null) lblBookAssetStatus.setText("Không thể kiểm tra tệp đính kèm.");
+                });
+            }
+        }, "BookAssetLoader-" + bookId).start();
+    }
+
+    private byte[] downloadBytesSilentlyOverSocket(int bookId, String assetType) {
+        try {
+            Map<String, Object> initReq = new HashMap<>();
+            initReq.put("bookId", bookId);
+            initReq.put("assetType", assetType);
+            Response initResp = socketClient.sendRequest(new Request("DOWNLOAD_FILE_INIT", initReq));
+            if (!"SUCCESS".equals(initResp.getStatus()) || !(initResp.getData() instanceof Map)) {
+                return null;
+            }
+            Map<?, ?> meta = (Map<?, ?>) initResp.getData();
+            String transferId = meta.get("transferId").toString();
+            int totalChunks = Integer.parseInt(meta.get("totalChunks").toString());
+
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            for (int i = 0; i < totalChunks; i++) {
+                Map<String, Object> chunkReq = new HashMap<>();
+                chunkReq.put("transferId", transferId);
+                chunkReq.put("chunkIndex", i);
+                Response chunkResp = socketClient.sendRequest(new Request("DOWNLOAD_FILE_CHUNK", chunkReq));
+                if (!"SUCCESS".equals(chunkResp.getStatus()) || !(chunkResp.getData() instanceof Map)) {
+                    return null;
+                }
+                Map<?, ?> chunkData = (Map<?, ?>) chunkResp.getData();
+                byte[] decoded = Base64.getDecoder().decode(chunkData.get("dataBase64").toString());
+                baos.write(decoded);
+            }
+            return baos.toByteArray();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    @FXML
+    public void handleUploadBookCover() {
+        if (selectedBook == null) {
+            showAlert("Thông báo", "Vui lòng chọn một cuốn sách trong bảng trước khi tải lên ảnh bìa.");
+            return;
+        }
+        startFileUpload(selectedBook.getBookId(), "COVER", "Chọn ảnh bìa cho sách #" + selectedBook.getBookId(),
+                "Hình ảnh (*.png, *.jpg, *.jpeg)", "*.png", "*.jpg", "*.jpeg");
+    }
+
+    @FXML
+    public void handleUploadBookEbook() {
+        if (selectedBook == null) {
+            showAlert("Thông báo", "Vui lòng chọn một cuốn sách trong bảng trước khi tải lên E-Book.");
+            return;
+        }
+        startFileUpload(selectedBook.getBookId(), "EBOOK", "Chọn tệp E-Book (PDF/TXT) cho sách #" + selectedBook.getBookId(),
+                "Tài liệu E-Book (*.pdf, *.txt)", "*.pdf", "*.txt");
+    }
+
+    @FXML
+    public void handleDownloadBookEbook() {
+        if (selectedBook == null) {
+            showAlert("Thông báo", "Vui lòng chọn một cuốn sách trong bảng để tải E-Book PDF.");
+            return;
+        }
+        startEbookDownload(selectedBook.getBookId(), selectedBook.getTitle());
+    }
+
+    private void startFileUpload(int bookId, String assetType, String chooserTitle, String extDesc, String... extensions) {
+        FileChooser fc = new FileChooser();
+        fc.setTitle(chooserTitle);
+        fc.getExtensionFilters().add(new FileChooser.ExtensionFilter(extDesc, extensions));
+        Stage stage = (contentArea != null && contentArea.getScene() != null)
+                ? (Stage) contentArea.getScene().getWindow() : null;
+        File chosen = fc.showOpenDialog(stage);
+        if (chosen == null) return;
+
+        if (chosen.length() <= 0 || chosen.length() > 10L * 1024 * 1024) {
+            showAlert("Kích thước không hợp lệ", "Vui lòng chọn tệp có dung lượng từ 1 byte đến tối đa 10 MB.");
+            return;
+        }
+
+        byte[] fileBytes;
+        try {
+            fileBytes = Files.readAllBytes(chosen.toPath());
+        } catch (IOException e) {
+            showAlert("Lỗi đọc tệp", e.getMessage());
+            return;
+        }
+
+        final int chunkSize = fileBytes.length <= 32 * 1024 ? 4096 : 16384;
+        final int totalChunks = Math.max(1, (int) Math.ceil((double) fileBytes.length / chunkSize));
+
+        Dialog<Void> progressDialog = new Dialog<>();
+        progressDialog.setTitle("Truyền File Qua TCP Socket");
+        progressDialog.setHeaderText("📤 Đang tải lên " + ("COVER".equals(assetType) ? "Ảnh bìa" : "E-Book") + ": " + chosen.getName());
+        progressDialog.getDialogPane().getButtonTypes().add(ButtonType.CANCEL);
+
+        ProgressBar progressBar = new ProgressBar(0.0);
+        progressBar.setPrefWidth(360);
+        Label lblProgress = new Label("Đang khởi tạo phiên TCP Socket...");
+        lblProgress.setStyle("-fx-font-size: 12px; -fx-text-fill: #334155;");
+
+        VBox box = new VBox(10, progressBar, lblProgress);
+        box.setPadding(new Insets(16));
+        progressDialog.getDialogPane().setContent(box);
+
+        final boolean[] cancelled = {false};
+        progressDialog.setOnCloseRequest(ev -> cancelled[0] = true);
+
+        new Thread(() -> {
+            long startMs = System.currentTimeMillis();
+            try {
+                Map<String, Object> initReq = new HashMap<>();
+                initReq.put("bookId", bookId);
+                initReq.put("assetType", assetType);
+                initReq.put("fileName", chosen.getName());
+                initReq.put("totalSize", fileBytes.length);
+                initReq.put("totalChunks", totalChunks);
+
+                Response initResp = socketClient.sendRequest(new Request("UPLOAD_FILE_INIT", initReq));
+                if (!"SUCCESS".equals(initResp.getStatus()) || !(initResp.getData() instanceof Map)) {
+                    throw new IOException(initResp != null ? initResp.getMessage() : "Không thể khởi tạo upload");
+                }
+                String transferId = ((Map<?, ?>) initResp.getData()).get("transferId").toString();
+
+                for (int i = 0; i < totalChunks; i++) {
+                    if (cancelled[0]) return;
+                    int offset = i * chunkSize;
+                    int len = Math.min(chunkSize, fileBytes.length - offset);
+                    byte[] slice = Arrays.copyOfRange(fileBytes, offset, offset + len);
+
+                    Map<String, Object> chunkReq = new HashMap<>();
+                    chunkReq.put("transferId", transferId);
+                    chunkReq.put("chunkIndex", i);
+                    chunkReq.put("dataBase64", Base64.getEncoder().encodeToString(slice));
+
+                    Response chunkResp = socketClient.sendRequest(new Request("UPLOAD_FILE_CHUNK", chunkReq));
+                    if (!"SUCCESS".equals(chunkResp.getStatus())) {
+                        throw new IOException(chunkResp != null ? chunkResp.getMessage() : "Lỗi gửi chunk #" + i);
+                    }
+
+                    long sentBytes = offset + len;
+                    int idx = i;
+                    Platform.runLater(() -> updateTransferProgressUi(progressBar, lblProgress, sentBytes, fileBytes.length, startMs, idx + 1, totalChunks, "Đang gửi"));
+                }
+
+                Response compResp = socketClient.sendRequest(new Request("UPLOAD_FILE_COMPLETE", transferId));
+                if (!"SUCCESS".equals(compResp.getStatus())) {
+                    throw new IOException(compResp != null ? compResp.getMessage() : "Lỗi hoàn tất lưu file");
+                }
+
+                coverImageCache.remove(bookId);
+                Platform.runLater(() -> {
+                    progressDialog.close();
+                    loadSelectedBookAssets(bookId);
+                    showLiveToast("✅ Đã tải lên " + chosen.getName() + " qua TCP Socket (" + totalChunks + " chunks)!");
+                });
+            } catch (Exception e) {
+                Platform.runLater(() -> {
+                    progressDialog.close();
+                    if (!cancelled[0]) {
+                        showAlert("Lỗi Upload File Socket", e.getMessage());
+                    }
+                });
+            }
+        }, "Socket-Upload-Thread").start();
+
+        progressDialog.show();
+    }
+
+    private void startEbookDownload(int bookId, String fallbackTitle) {
+        new Thread(() -> {
+            try {
+                Map<String, Object> initReq = new HashMap<>();
+                initReq.put("bookId", bookId);
+                initReq.put("assetType", "EBOOK");
+                Response initResp = socketClient.sendRequest(new Request("DOWNLOAD_FILE_INIT", initReq));
+                if (!"SUCCESS".equals(initResp.getStatus()) || !(initResp.getData() instanceof Map)) {
+                    String errMsg = initResp != null ? initResp.getMessage() : "Không tìm thấy E-Book";
+                    Platform.runLater(() -> showAlert("Chưa có E-Book", errMsg));
+                    return;
+                }
+
+                Map<?, ?> meta = (Map<?, ?>) initResp.getData();
+                String transferId = meta.get("transferId").toString();
+                String serverFileName = meta.get("fileName") != null ? meta.get("fileName").toString()
+                        : (VietQRUtils.sanitizeAscii(fallbackTitle, 40).replace(" ", "_") + ".pdf");
+                long totalSize = Long.parseLong(meta.get("totalSize").toString());
+                int totalChunks = Integer.parseInt(meta.get("totalChunks").toString());
+
+                Platform.runLater(() -> {
+                    FileChooser fc = new FileChooser();
+                    fc.setTitle("Lưu E-Book PDF tải từ Máy chủ Socket");
+                    fc.setInitialFileName(serverFileName);
+                    fc.getExtensionFilters().addAll(
+                            new FileChooser.ExtensionFilter("PDF Documents (*.pdf)", "*.pdf"),
+                            new FileChooser.ExtensionFilter("All Files (*.*)", "*.*")
+                    );
+                    Stage stage = (contentArea != null && contentArea.getScene() != null)
+                            ? (Stage) contentArea.getScene().getWindow() : null;
+                    File destFile = fc.showSaveDialog(stage);
+                    if (destFile == null) return;
+
+                    Dialog<Void> progressDialog = new Dialog<>();
+                    progressDialog.setTitle("Đang Tải E-Book Qua TCP Socket");
+                    progressDialog.setHeaderText("📥 " + serverFileName + " (" + String.format("%.1f KB", totalSize / 1024.0) + ")");
+                    progressDialog.getDialogPane().getButtonTypes().add(ButtonType.CANCEL);
+
+                    ProgressBar progressBar = new ProgressBar(0.0);
+                    progressBar.setPrefWidth(360);
+                    Label lblProgress = new Label("Đang nhận dữ liệu chunk 0/" + totalChunks + "...");
+                    lblProgress.setStyle("-fx-font-size: 12px; -fx-text-fill: #334155;");
+
+                    VBox box = new VBox(10, progressBar, lblProgress);
+                    box.setPadding(new Insets(16));
+                    progressDialog.getDialogPane().setContent(box);
+
+                    final boolean[] cancelled = {false};
+                    progressDialog.setOnCloseRequest(ev -> cancelled[0] = true);
+
+                    new Thread(() -> {
+                        long startMs = System.currentTimeMillis();
+                        try (FileOutputStream fos = new FileOutputStream(destFile)) {
+                            long received = 0;
+                            for (int i = 0; i < totalChunks; i++) {
+                                if (cancelled[0]) return;
+                                Map<String, Object> chunkReq = new HashMap<>();
+                                chunkReq.put("transferId", transferId);
+                                chunkReq.put("chunkIndex", i);
+                                Response chunkResp = socketClient.sendRequest(new Request("DOWNLOAD_FILE_CHUNK", chunkReq));
+                                if (!"SUCCESS".equals(chunkResp.getStatus()) || !(chunkResp.getData() instanceof Map)) {
+                                    throw new IOException(chunkResp != null ? chunkResp.getMessage() : "Lỗi tải chunk #" + i);
+                                }
+                                Map<?, ?> chunkData = (Map<?, ?>) chunkResp.getData();
+                                byte[] decoded = Base64.getDecoder().decode(chunkData.get("dataBase64").toString());
+                                fos.write(decoded);
+                                received += decoded.length;
+
+                                long finalRecv = received;
+                                int idx = i;
+                                Platform.runLater(() -> updateTransferProgressUi(progressBar, lblProgress, finalRecv, totalSize, startMs, idx + 1, totalChunks, "Đang tải"));
+                            }
+
+                            Platform.runLater(() -> {
+                                progressDialog.close();
+                                Alert done = new Alert(Alert.AlertType.CONFIRMATION);
+                                done.setTitle("Tải E-Book thành công");
+                                done.setHeaderText("✅ Đã tải xong qua TCP Socket (" + totalChunks + " chunks)");
+                                done.setContentText("Tệp đã lưu tại:\n" + destFile.getAbsolutePath() + "\n\nBạn có muốn mở đọc ngay không?");
+                                ButtonType btnOpen = new ButtonType("📖 Mở đọc ngay");
+                                ButtonType btnClose = new ButtonType("Đóng", ButtonBar.ButtonData.CANCEL_CLOSE);
+                                done.getButtonTypes().setAll(btnOpen, btnClose);
+                                Optional<ButtonType> ans = done.showAndWait();
+                                if (ans.isPresent() && ans.get() == btnOpen) {
+                                    try {
+                                        if (java.awt.Desktop.isDesktopSupported()) {
+                                            java.awt.Desktop.getDesktop().open(destFile);
+                                        }
+                                    } catch (Exception ex) {
+                                        showAlert("Không thể mở file", ex.getMessage());
+                                    }
+                                }
+                            });
+                        } catch (Exception e) {
+                            Platform.runLater(() -> {
+                                progressDialog.close();
+                                if (!cancelled[0]) {
+                                    showAlert("Lỗi tải E-Book", e.getMessage());
+                                }
+                            });
+                        }
+                    }, "Socket-Download-Thread").start();
+
+                    progressDialog.show();
+                });
+            } catch (Exception e) {
+                Platform.runLater(() -> showAlert("Lỗi kết nối Socket", e.getMessage()));
+            }
+        }, "Download-Init-Thread").start();
+    }
+
+    private void updateTransferProgressUi(ProgressBar bar, Label lbl, long doneBytes, long totalBytes, long startMs, int chunkNum, int totalChunks, String verb) {
+        double pct = totalBytes > 0 ? Math.min(1.0, (double) doneBytes / totalBytes) : 1.0;
+        long elapsedMs = Math.max(1, System.currentTimeMillis() - startMs);
+        double kbPerSec = (doneBytes / 1024.0) / (elapsedMs / 1000.0);
+        bar.setProgress(pct);
+        lbl.setText(String.format("%s gói %d/%d  •  %.1f / %.1f KB (%.0f%%)  •  %.0f KB/s",
+                verb, chunkNum, totalChunks, doneBytes / 1024.0, totalBytes / 1024.0, pct * 100.0, kbPerSec));
     }
 
     private void loadReadersData() {
