@@ -99,6 +99,7 @@ public class MainController {
     @FXML private Label lblAiTyping;
     @FXML private TextField txtAiPrompt;
     @FXML private Button btnSendAiPrompt;
+    @FXML private Button btnConfigureGeminiKey;
 
     // My Borrowings Module (Dành riêng cho Độc giả - USER)
     @FXML private TableView<Borrowing> tblMyBorrowings;
@@ -340,6 +341,10 @@ public class MainController {
             if (btnClearChat != null) {
                 btnClearChat.setVisible(false);
                 btnClearChat.setManaged(false);
+            }
+            if (btnConfigureGeminiKey != null) {
+                btnConfigureGeminiKey.setVisible(false);
+                btnConfigureGeminiKey.setManaged(false);
             }
         }
 
@@ -3726,6 +3731,10 @@ public class MainController {
 
     @FXML
     public void handleConfigureGeminiKey() {
+        if (currentUser == null || !"ADMIN".equalsIgnoreCase(currentUser.getRole())) {
+            showAlert("Từ chối truy cập", "Chỉ Quản trị viên (ADMIN) mới có quyền cài đặt Google Gemini API Key.");
+            return;
+        }
         TextInputDialog dialog = new TextInputDialog();
         dialog.setTitle("Cấu hình Google Gemini API");
         dialog.setHeaderText("Kích hoạt Trợ lý AI toàn năng (Google Gemini 1.5 Flash)\n"
