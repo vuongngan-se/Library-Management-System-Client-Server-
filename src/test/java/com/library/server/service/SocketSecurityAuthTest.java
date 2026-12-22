@@ -31,8 +31,12 @@ public class SocketSecurityAuthTest {
     private int port;
     private LibraryService service;
 
+    @TempDir
+    Path tempSecurityDir;
+
     @BeforeEach
     void setUp() throws Exception {
+        SecurityAuthService.setTwoFactorStorePathForTest(tempSecurityDir.resolve("test_2fa.properties"));
         service = new LibraryService();
         serverSocket = new ServerSocket(0);
         port = serverSocket.getLocalPort();
@@ -230,6 +234,7 @@ public class SocketSecurityAuthTest {
             creds.put("password", "admin123");
             NetworkUtils.sendJson(dos, new Request("LOGIN", creds));
             Response loginResp = NetworkUtils.readJson(dis, Response.class);
+            assertEquals("SUCCESS", loginResp.getStatus());
             adminToken = NetworkUtils.getMapper().convertValue(loginResp.getData(), User.class).getSessionToken();
 
             // Gửi LOGOUT -> thu hồi token ngay

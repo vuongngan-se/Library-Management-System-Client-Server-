@@ -195,23 +195,60 @@
                             <Button onAction="#handleExportBooksCsv" styleClass="btn-secondary" text="📥 Xuất CSV" />
                         </children>
                     </HBox>
-                    <HBox spacing="20.0" VBox.vgrow="ALWAYS">
+                    <HBox spacing="14.0" VBox.vgrow="ALWAYS">
                         <children>
-                            <!-- Table View -->
-                            <TableView fx:id="tblBooks" HBox.hgrow="ALWAYS">
+                            <!-- Table View (Left) -->
+                            <TableView fx:id="tblBooks" minWidth="360.0" HBox.hgrow="ALWAYS">
+                                <columnResizePolicy>
+                                    <TableView fx:constant="CONSTRAINED_RESIZE_POLICY" />
+                                </columnResizePolicy>
                                 <columns>
-                                    <TableColumn fx:id="colBookId" prefWidth="60.0" text="Mã" />
-                                    <TableColumn fx:id="colBookTitle" prefWidth="180.0" text="Tên sách" />
-                                    <TableColumn fx:id="colBookAuthor" prefWidth="130.0" text="Tác giả" />
-                                    <TableColumn fx:id="colBookCategory" prefWidth="110.0" text="Thể loại" />
-                                    <TableColumn fx:id="colBookQuantity" prefWidth="70.0" text="Tổng số" />
-                                    <TableColumn fx:id="colBookAvailable" prefWidth="70.0" text="Còn lại" />
+                                    <TableColumn fx:id="colBookId" maxWidth="68.0" minWidth="44.0" prefWidth="50.0" text="Mã" />
+                                    <TableColumn fx:id="colBookTitle" minWidth="130.0" prefWidth="195.0" text="Tên sách" />
+                                    <TableColumn fx:id="colBookAuthor" minWidth="95.0" prefWidth="120.0" text="Tác giả" />
+                                    <TableColumn fx:id="colBookCategory" minWidth="95.0" prefWidth="125.0" text="Thể loại" />
+                                    <TableColumn fx:id="colBookQuantity" maxWidth="80.0" minWidth="54.0" prefWidth="62.0" text="Tổng" />
+                                    <TableColumn fx:id="colBookAvailable" maxWidth="80.0" minWidth="54.0" prefWidth="62.0" text="Còn lại" />
                                 </columns>
                             </TableView>
-                            <!-- Form View -->
-                            <VBox prefWidth="330.0" spacing="7.0" styleClass="card">
+
+                            <!-- Large Book Cover & Socket Digital Assets Card (Center) -->
+                            <VBox alignment="TOP_CENTER" maxWidth="300.0" minWidth="245.0" prefWidth="280.0" spacing="9.0" styleClass="card">
                                 <children>
-                                    <Label styleClass="card-title" text="Thông tin Sách &amp; Tệp Đính Kèm" />
+                                    <Label styleClass="card-title" text="📖 Ảnh Bìa &amp; E-Book" />
+                                    <Label fx:id="lblSelectedCoverTitle" alignment="CENTER" maxWidth="Infinity" style="-fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: #1e3a8a;" text="Chưa chọn đầu sách" textAlignment="CENTER" wrapText="true" />
+                                    <StackPane onMouseClicked="#handlePreviewBookCover" prefHeight="312.0" prefWidth="222.0" style="-fx-background-color: #f1f5f9; -fx-min-width: 210; -fx-min-height: 294; -fx-max-width: 226; -fx-max-height: 316; -fx-background-radius: 10; -fx-border-color: #cbd5e1; -fx-border-radius: 10; -fx-cursor: hand; -fx-effect: dropshadow(gaussian, rgba(15,23,42,0.16), 10, 0, 0, 3);">
+                                        <children>
+                                            <VBox fx:id="boxCoverPlaceholder" alignment="CENTER" spacing="8.0" style="-fx-padding: 14;">
+                                                <children>
+                                                    <Label style="-fx-font-size: 38px;" text="📖" />
+                                                    <Label style="-fx-font-size: 12px; -fx-text-fill: #64748b; -fx-font-weight: bold;" text="Nhấn chọn 1 đầu sách ở bảng bên trái để hiển thị ảnh bìa" textAlignment="CENTER" wrapText="true" />
+                                                </children>
+                                            </VBox>
+                                            <ImageView fx:id="imgBookCoverPreview" fitHeight="306.0" fitWidth="218.0" pickOnBounds="true" preserveRatio="true" />
+                                        </children>
+                                    </StackPane>
+                                    <Label style="-fx-font-size: 10.5px; -fx-text-fill: #2563eb;" text="🔍 Nhấn vào ảnh bìa để phóng to chi tiết" />
+                                    <VBox maxWidth="Infinity" spacing="4.0" style="-fx-background-color: rgba(59,130,246,0.06); -fx-border-color: rgba(59,130,246,0.22); -fx-border-radius: 8; -fx-background-radius: 8; -fx-padding: 8;">
+                                        <children>
+                                            <Label fx:id="lblBookAssetStatus" style="-fx-font-size: 11px; -fx-text-fill: #334155;" text="Chọn sách để tải ảnh bìa &amp; E-Book qua Socket" wrapText="true" />
+                                        </children>
+                                    </VBox>
+                                    <Region VBox.vgrow="ALWAYS" />
+                                    <HBox maxWidth="Infinity" spacing="6.0">
+                                        <children>
+                                            <Button fx:id="btnUploadCover" maxWidth="Infinity" onAction="#handleUploadBookCover" styleClass="btn-secondary" style="-fx-font-size: 11px; -fx-padding: 7 8;" text="📷 Up Bìa" HBox.hgrow="ALWAYS" />
+                                            <Button fx:id="btnUploadEbook" maxWidth="Infinity" onAction="#handleUploadBookEbook" styleClass="btn-secondary" style="-fx-font-size: 11px; -fx-padding: 7 8;" text="📤 Up E-Book" HBox.hgrow="ALWAYS" />
+                                        </children>
+                                    </HBox>
+                                    <Button fx:id="btnDownloadEbook" maxWidth="Infinity" onAction="#handleDownloadBookEbook" styleClass="btn-primary" style="-fx-font-size: 12px; -fx-padding: 8 10;" text="📥 Tải E-Book PDF" />
+                                </children>
+                            </VBox>
+
+                            <!-- Form View (Right) -->
+                            <VBox minWidth="240.0" prefWidth="265.0" spacing="8.0" styleClass="card">
+                                <children>
+                                    <Label styleClass="card-title" text="Thông tin Sách" />
                                     <Label text="Tên sách:" />
                                     <TextField fx:id="txtBookTitle" />
                                     <Label text="Tác giả:" />
@@ -236,36 +273,6 @@
                                     </HBox>
                                     <Label text="Mã ISBN:" />
                                     <TextField fx:id="txtBookIsbn" />
-
-                                    <!-- Socket File Transfer: Cover Image & E-Book PDF -->
-                                    <VBox spacing="6.0" style="-fx-background-color: rgba(59,130,246,0.06); -fx-border-color: rgba(59,130,246,0.25); -fx-border-radius: 8; -fx-background-radius: 8; -fx-padding: 8;">
-                                        <children>
-                                            <HBox alignment="CENTER_LEFT" spacing="10.0">
-                                                <children>
-                                                    <StackPane onMouseClicked="#handlePreviewBookCover" style="-fx-background-color: #e2e8f0; -fx-min-width: 60; -fx-min-height: 84; -fx-max-width: 60; -fx-max-height: 84; -fx-background-radius: 6; -fx-border-color: #cbd5e1; -fx-border-radius: 6; -fx-cursor: hand;">
-                                                        <children>
-                                                            <Label text="📖" style="-fx-font-size: 22px;" />
-                                                            <ImageView fx:id="imgBookCoverPreview" fitHeight="82.0" fitWidth="58.0" pickOnBounds="true" preserveRatio="true" />
-                                                        </children>
-                                                    </StackPane>
-                                                    <VBox spacing="3.0" HBox.hgrow="ALWAYS">
-                                                        <children>
-                                                            <Label style="-fx-font-weight: bold; -fx-font-size: 12px; -fx-text-fill: #1e3a8a;" text="📁 Kho Tài Nguyên Socket" />
-                                                            <Label fx:id="lblBookAssetStatus" style="-fx-font-size: 11px; -fx-text-fill: #475569;" text="Chọn sách để xem bìa &amp; E-Book" wrapText="true" />
-                                                            <Label style="-fx-font-size: 10px; -fx-text-fill: #3b82f6;" text="🔍 Nhấn vào ảnh bìa để phóng to" />
-                                                        </children>
-                                                    </VBox>
-                                                </children>
-                                            </HBox>
-                                            <HBox spacing="6.0">
-                                                <children>
-                                                    <Button fx:id="btnUploadCover" maxWidth="Infinity" onAction="#handleUploadBookCover" styleClass="btn-secondary" style="-fx-font-size: 11px; -fx-padding: 6 8;" text="🖼️ Up Bìa" HBox.hgrow="ALWAYS" />
-                                                    <Button fx:id="btnUploadEbook" maxWidth="Infinity" onAction="#handleUploadBookEbook" styleClass="btn-secondary" style="-fx-font-size: 11px; -fx-padding: 6 8;" text="📤 Up E-Book" HBox.hgrow="ALWAYS" />
-                                                    <Button fx:id="btnDownloadEbook" maxWidth="Infinity" onAction="#handleDownloadBookEbook" styleClass="btn-primary" style="-fx-font-size: 11px; -fx-padding: 6 8;" text="📥 Tải E-Book" HBox.hgrow="ALWAYS" />
-                                                </children>
-                                            </HBox>
-                                        </children>
-                                    </VBox>
 
                                     <Region VBox.vgrow="ALWAYS" />
                                     <HBox fx:id="boxBookCrudButtons" spacing="8.0">

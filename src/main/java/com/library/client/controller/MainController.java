@@ -158,6 +158,8 @@ public class MainController {
     @FXML private TextField txtBookQuantity;
     @FXML private TextField txtBookIsbn;
     @FXML private ImageView imgBookCoverPreview;
+    @FXML private VBox boxCoverPlaceholder;
+    @FXML private Label lblSelectedCoverTitle;
     @FXML private Label lblBookAssetStatus;
     @FXML private Button btnUploadCover;
     @FXML private Button btnUploadEbook;
@@ -585,6 +587,9 @@ public class MainController {
                 txtBookYear.setText(String.valueOf(newVal.getPublishYear()));
                 txtBookQuantity.setText(String.valueOf(newVal.getQuantity()));
                 txtBookIsbn.setText(newVal.getIsbn());
+                if (lblSelectedCoverTitle != null) {
+                    lblSelectedCoverTitle.setText("#" + newVal.getBookId() + " - " + newVal.getTitle());
+                }
                 loadSelectedBookAssets(newVal.getBookId());
             }
         });
@@ -1721,7 +1726,9 @@ public class MainController {
         txtBookQuantity.clear();
         txtBookIsbn.clear();
         if (imgBookCoverPreview != null) imgBookCoverPreview.setImage(null);
-        if (lblBookAssetStatus != null) lblBookAssetStatus.setText("Chọn sách để xem bìa & E-Book");
+        if (boxCoverPlaceholder != null) boxCoverPlaceholder.setVisible(true);
+        if (lblSelectedCoverTitle != null) lblSelectedCoverTitle.setText("Chưa chọn đầu sách");
+        if (lblBookAssetStatus != null) lblBookAssetStatus.setText("Chọn sách để tải ảnh bìa & E-Book qua Socket");
     }
 
     // ==========================================
@@ -1732,6 +1739,9 @@ public class MainController {
         if (imgBookCoverPreview != null) {
             Image cached = coverImageCache.get(bookId);
             imgBookCoverPreview.setImage(cached);
+            if (boxCoverPlaceholder != null) {
+                boxCoverPlaceholder.setVisible(cached == null);
+            }
         }
         if (lblBookAssetStatus != null) {
             lblBookAssetStatus.setText("Đang kiểm tra kho tài nguyên sách #" + bookId + "...");
@@ -1747,11 +1757,11 @@ public class MainController {
                     String ebookName = info.get("ebookFileName") != null ? info.get("ebookFileName").toString() : "";
 
                     StringBuilder statusText = new StringBuilder();
-                    statusText.append(hasCover ? "🖼️ Có ảnh bìa" : "🖼️ Chưa có ảnh bìa");
+                    statusText.append(hasCover ? "🎨 Có ảnh bìa PNG" : "🎨 Chưa có ảnh bìa");
                     statusText.append("\n");
                     if (hasEbook) {
                         statusText.append(String.format("📄 E-Book: %s (%.1f KB)",
-                                ebookName.isEmpty() ? "PDF" : (ebookName.length() > 22 ? ebookName.substring(0, 20) + "..." : ebookName),
+                                ebookName.isEmpty() ? "PDF" : (ebookName.length() > 24 ? ebookName.substring(0, 22) + "..." : ebookName),
                                 Math.max(0.1, ebookSize / 1024.0)));
                     } else {
                         statusText.append("📄 Chưa có E-Book PDF");
@@ -1760,6 +1770,9 @@ public class MainController {
                     Platform.runLater(() -> {
                         if (selectedBook != null && selectedBook.getBookId() == bookId && lblBookAssetStatus != null) {
                             lblBookAssetStatus.setText(statusText.toString());
+                        }
+                        if (!hasCover && selectedBook != null && selectedBook.getBookId() == bookId && boxCoverPlaceholder != null) {
+                            boxCoverPlaceholder.setVisible(true);
                         }
                     });
 
@@ -1771,9 +1784,16 @@ public class MainController {
                             Platform.runLater(() -> {
                                 if (selectedBook != null && selectedBook.getBookId() == bookId && imgBookCoverPreview != null) {
                                     imgBookCoverPreview.setImage(img);
+                                    if (boxCoverPlaceholder != null) boxCoverPlaceholder.setVisible(false);
                                 }
                             });
                         }
+                    } else if (hasCover && coverImageCache.containsKey(bookId)) {
+                        Platform.runLater(() -> {
+                            if (selectedBook != null && selectedBook.getBookId() == bookId && boxCoverPlaceholder != null) {
+                                boxCoverPlaceholder.setVisible(false);
+                            }
+                        });
                     }
                 }
             } catch (Exception ignored) {

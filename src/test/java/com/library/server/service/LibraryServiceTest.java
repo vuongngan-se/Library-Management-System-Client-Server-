@@ -6,9 +6,13 @@ import com.library.common.model.User;
 import com.library.common.protocol.Request;
 import com.library.common.protocol.Response;
 import com.library.server.net.ClientSessionManager;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Path;
 
 import java.util.Arrays;
 import java.util.HashMap;
@@ -21,9 +25,18 @@ public class LibraryServiceTest {
 
     private LibraryService service;
 
+    @TempDir
+    Path tempSecurityDir;
+
     @BeforeEach
     public void setUp() {
+        SecurityAuthService.setTwoFactorStorePathForTest(tempSecurityDir.resolve("test_2fa.properties"));
         service = new LibraryService();
+    }
+
+    @AfterEach
+    public void tearDownSecurity() {
+        SecurityAuthService.resetTwoFactorStoreDefault();
     }
 
     @Test

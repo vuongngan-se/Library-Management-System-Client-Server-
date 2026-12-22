@@ -9,6 +9,7 @@ import com.library.common.protocol.Response;
 import com.library.server.dao.InMemoryStore;
 import com.library.server.service.FileStorageService;
 import com.library.server.service.LibraryService;
+import com.library.server.service.SecurityAuthService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -38,8 +39,12 @@ public class SocketFileTransferAndBroadcastTest {
     private int port;
     private LibraryService service;
 
+    @TempDir
+    Path tempSecurityDir;
+
     @BeforeEach
     void setUp() throws Exception {
+        SecurityAuthService.setTwoFactorStorePathForTest(tempSecurityDir.resolve("test_2fa.properties"));
         service = new LibraryService();
         serverSocket = new ServerSocket(0);
         port = serverSocket.getLocalPort();
@@ -58,6 +63,7 @@ public class SocketFileTransferAndBroadcastTest {
 
     @AfterEach
     void tearDown() throws Exception {
+        SecurityAuthService.resetTwoFactorStoreDefault();
         FileStorageService.resetRootDirDefault();
         if (serverSocket != null && !serverSocket.isClosed()) {
             serverSocket.close();
