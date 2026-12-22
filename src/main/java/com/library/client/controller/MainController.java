@@ -61,6 +61,7 @@ public class MainController {
 
     @FXML private Label lblUserInfo;
     @FXML private Label lblNetworkStatus;
+    @FXML private Button btnProfile;
     @FXML private Button btnSecurity2Fa;
     @FXML private Button btnThemeToggle;
     private boolean isDarkMode = false;
@@ -113,6 +114,19 @@ public class MainController {
     @FXML private Button btnReturnMyBorrowing;
     @FXML private Button btnPayMyFineQr;
     @FXML private Button btnDownloadMyEbook;
+    @FXML private TableView<Reservation> tblMyReservations;
+    @FXML private TableColumn<Reservation, Integer> colMyResId;
+    @FXML private TableColumn<Reservation, String> colMyResBook;
+    @FXML private TableColumn<Reservation, String> colMyResDate;
+    @FXML private TableColumn<Reservation, String> colMyResStatus;
+    @FXML private TableColumn<Reservation, String> colMyResNotes;
+    @FXML private TableView<Fine> tblMyFines;
+    @FXML private TableColumn<Fine, Integer> colMyFineId;
+    @FXML private TableColumn<Fine, Integer> colMyFineBorrowId;
+    @FXML private TableColumn<Fine, Double> colMyFineAmount;
+    @FXML private TableColumn<Fine, String> colMyFineStatus;
+    @FXML private TableColumn<Fine, String> colMyFineReason;
+    @FXML private TableColumn<Fine, String> colMyFineCreatedAt;
 
     // Heartbeat Latency Executor
     private ScheduledExecutorService heartbeatExecutor;
@@ -536,6 +550,9 @@ public class MainController {
             if (viewReservations != null && viewReservations.isVisible()) {
                 loadReservationsData();
             }
+            if (viewMyBorrowings != null && viewMyBorrowings.isVisible()) {
+                loadMyReservationsData();
+            }
             showLiveToast(text);
         }
     }
@@ -749,6 +766,79 @@ public class MainController {
                     return new javafx.beans.property.SimpleStringProperty(names);
                 }
                 return new javafx.beans.property.SimpleStringProperty("N/A");
+            });
+        }
+
+        // My Reservations (USER Portal)
+        if (tblMyReservations != null) {
+            colMyResId.setCellValueFactory(new PropertyValueFactory<>("reservationId"));
+            colMyResBook.setCellValueFactory(new PropertyValueFactory<>("bookTitle"));
+            colMyResDate.setCellValueFactory(new PropertyValueFactory<>("reserveDate"));
+            colMyResNotes.setCellValueFactory(new PropertyValueFactory<>("notes"));
+            colMyResStatus.setCellValueFactory(new PropertyValueFactory<>("status"));
+            colMyResStatus.setCellFactory(col -> new TableCell<>() {
+                @Override
+                protected void updateItem(String st, boolean empty) {
+                    super.updateItem(st, empty);
+                    if (empty || st == null) {
+                        setText(null);
+                        setStyle("");
+                    } else if ("NOTIFIED".equalsIgnoreCase(st)) {
+                        setText("🔔 Sách đã về - Tới nhận!");
+                        setStyle("-fx-text-fill: #10b981; -fx-font-weight: bold;");
+                    } else if ("PENDING".equalsIgnoreCase(st)) {
+                        setText("⏳ Đang chờ sách");
+                        setStyle("-fx-text-fill: #f59e0b; -fx-font-weight: bold;");
+                    } else if ("FULFILLED".equalsIgnoreCase(st)) {
+                        setText("✅ Đã hoàn tất");
+                        setStyle("-fx-text-fill: #3b82f6; -fx-font-weight: bold;");
+                    } else if ("CANCELLED".equalsIgnoreCase(st)) {
+                        setText("❌ Đã hủy");
+                        setStyle("-fx-text-fill: #94a3b8;");
+                    } else {
+                        setText(st);
+                        setStyle("");
+                    }
+                }
+            });
+        }
+
+        // My Fines History (USER Portal)
+        if (tblMyFines != null) {
+            colMyFineId.setCellValueFactory(new PropertyValueFactory<>("fineId"));
+            colMyFineBorrowId.setCellValueFactory(new PropertyValueFactory<>("borrowingId"));
+            colMyFineReason.setCellValueFactory(new PropertyValueFactory<>("reason"));
+            colMyFineCreatedAt.setCellValueFactory(new PropertyValueFactory<>("createdAt"));
+            colMyFineAmount.setCellValueFactory(new PropertyValueFactory<>("amount"));
+            colMyFineAmount.setCellFactory(col -> new TableCell<>() {
+                @Override
+                protected void updateItem(Double val, boolean empty) {
+                    super.updateItem(val, empty);
+                    if (empty || val == null) {
+                        setText(null);
+                        setStyle("");
+                    } else {
+                        setText(String.format("%,.0f VNĐ", val).replace(',', '.'));
+                        setStyle("-fx-font-weight: bold;");
+                    }
+                }
+            });
+            colMyFineStatus.setCellValueFactory(new PropertyValueFactory<>("status"));
+            colMyFineStatus.setCellFactory(col -> new TableCell<>() {
+                @Override
+                protected void updateItem(String st, boolean empty) {
+                    super.updateItem(st, empty);
+                    if (empty || st == null) {
+                        setText(null);
+                        setStyle("");
+                    } else if ("PAID".equalsIgnoreCase(st)) {
+                        setText("✅ Đã thanh toán");
+                        setStyle("-fx-text-fill: #10b981; -fx-font-weight: bold;");
+                    } else {
+                        setText("⏳ Chưa thanh toán");
+                        setStyle("-fx-text-fill: #ef4444; -fx-font-weight: bold;");
+                    }
+                }
             });
         }
 
@@ -1020,9 +1110,103 @@ public class MainController {
             } else {
                 showAlert("Lỗi tải phiếu mượn", res.getMessage());
             }
+            loadMyReservationsData();
+            loadMyFinesData();
         } catch (IOException e) {
             showAlert("Lỗi kết nối", e.getMessage());
         }
+    }
+
+    @FXML
+    public void loadMyReservationsData() {
+        if (currentUser == null || tblMyReservations == null) return;
+        try {
+            Map<String, Object> reqData = new HashMap<>();
+            reqData.put("username", currentUser.getUsername());
+            reqData.put("fullName", currentUser.getFullName());
+            Response res = socketClient.sendRequest(new Request("GET_MY_RESERVATIONS", reqData));
+            if ("SUCCESS".equals(res.getStatus()) && res.getData() != null) {
+                List<Reservation> list = socketClient.convertData(res.getData(), new TypeReference<List<Reservation>>() {});
+                tblMyReservations.setItems(FXCollections.observableArrayList(list));
+            }
+        } catch (IOException e) {
+            showAlert("Lỗi kết nối", e.getMessage());
+        }
+    }
+
+    @FXML
+    public void loadMyFinesData() {
+        if (currentUser == null || tblMyFines == null) return;
+        try {
+            Map<String, Object> reqData = new HashMap<>();
+            reqData.put("userId", currentUser.getUserId());
+            reqData.put("username", currentUser.getUsername());
+            reqData.put("fullName", currentUser.getFullName());
+            Response res = socketClient.sendRequest(new Request("GET_MY_FINES", reqData));
+            if ("SUCCESS".equals(res.getStatus()) && res.getData() != null) {
+                List<Fine> list = socketClient.convertData(res.getData(), new TypeReference<List<Fine>>() {});
+                tblMyFines.setItems(FXCollections.observableArrayList(list));
+            }
+        } catch (IOException e) {
+            showAlert("Lỗi kết nối", e.getMessage());
+        }
+    }
+
+    @FXML
+    public void handleCancelMyReservation() {
+        if (tblMyReservations == null) return;
+        Reservation selected = tblMyReservations.getSelectionModel().getSelectedItem();
+        if (selected == null) {
+            showAlert("Thông báo", "Vui lòng chọn một đơn đặt trước để hủy!");
+            return;
+        }
+        if ("CANCELLED".equalsIgnoreCase(selected.getStatus()) || "FULFILLED".equalsIgnoreCase(selected.getStatus())) {
+            showAlert("Thông báo", "Đơn đặt trước #" + selected.getReservationId() + " không thể hủy ở trạng thái hiện tại.");
+            return;
+        }
+        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
+        confirm.setTitle("Xác nhận hủy đặt trước");
+        confirm.setHeaderText("❌ Hủy đơn đặt trước #" + selected.getReservationId() + " (" + selected.getBookTitle() + ")?");
+        Optional<ButtonType> choice = confirm.showAndWait();
+        if (choice.isEmpty() || choice.get() != ButtonType.OK) return;
+
+        try {
+            Map<String, Object> req = new HashMap<>();
+            req.put("reservationId", selected.getReservationId());
+            Response res = socketClient.sendRequest(new Request("SELF_CANCEL_RESERVATION", req));
+            if ("SUCCESS".equals(res.getStatus())) {
+                showLiveToast("❌ Đã hủy đơn đặt trước #" + selected.getReservationId());
+                loadMyReservationsData();
+            } else {
+                showAlert("Không thể hủy", res.getMessage());
+            }
+        } catch (IOException e) {
+            showAlert("Lỗi mạng", e.getMessage());
+        }
+    }
+
+    @FXML
+    public void handlePaySelectedMyFineQr() {
+        if (tblMyFines == null) return;
+        Fine selected = tblMyFines.getSelectionModel().getSelectedItem();
+        if (selected == null) {
+            Fine firstUnpaid = tblMyFines.getItems().stream()
+                    .filter(f -> !"PAID".equalsIgnoreCase(f.getStatus()))
+                    .findFirst().orElse(null);
+            if (firstUnpaid == null) {
+                showAlert("Thông báo", "Bạn không có khoản phạt nào đang chờ thanh toán!");
+                return;
+            }
+            selected = firstUnpaid;
+            tblMyFines.getSelectionModel().select(selected);
+        }
+        if ("PAID".equalsIgnoreCase(selected.getStatus())) {
+            showAlert("Đã thanh toán", "Khoản phạt #" + selected.getFineId() + " đã được thanh toán hoàn tất trước đó!");
+            return;
+        }
+        Map<String, Object> reqData = new HashMap<>();
+        reqData.put("fineId", selected.getFineId());
+        requestAndOpenQrPayment(reqData);
     }
 
     @FXML
@@ -3101,7 +3285,10 @@ public class MainController {
             btnManualConfirm.setDisable(true);
             btnCheckStatus.setDisable(true);
             if (viewFines != null && viewFines.isVisible()) loadFinesData();
-            if (viewMyBorrowings != null && viewMyBorrowings.isVisible()) loadMyBorrowingsData();
+            if (viewMyBorrowings != null && viewMyBorrowings.isVisible()) {
+                loadMyBorrowingsData();
+                loadMyFinesData();
+            }
             if (viewDashboard != null && viewDashboard.isVisible()) loadDashboardData();
         };
 
@@ -3300,6 +3487,151 @@ public class MainController {
                 btnSecurity2Fa.setText("🔐 2FA: Tắt");
                 btnSecurity2Fa.setStyle("-fx-background-color: rgba(255,255,255,0.16); -fx-border-color: rgba(255,255,255,0.4); -fx-border-radius: 6; -fx-text-fill: white; -fx-font-size: 13px; -fx-font-weight: bold; -fx-padding: 7 12; -fx-background-radius: 6; -fx-cursor: hand;");
             }
+        }
+    }
+
+    @FXML
+    public void handleOpenProfileDialog() {
+        if (currentUser == null) return;
+        try {
+            Response resp = socketClient.sendRequest(new Request("GET_MY_PROFILE", null));
+            if (!"SUCCESS".equals(resp.getStatus()) || !(resp.getData() instanceof Map)) {
+                showAlert("Lỗi hồ sơ", resp.getMessage());
+                return;
+            }
+            Map<?, ?> profile = (Map<?, ?>) resp.getData();
+
+            Dialog<Void> dlg = new Dialog<>();
+            dlg.setTitle("Hồ Sơ Cá Nhân & Bảo Mật Tài Khoản");
+            dlg.setHeaderText("👤 Tài khoản: " + profile.get("username") + " (" + profile.get("role") + ")");
+            dlg.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
+
+            VBox root = new VBox(14);
+            root.setPadding(new Insets(14));
+            root.setPrefWidth(460);
+
+            // Section 1: Thông tin hồ sơ
+            GridPane gridProfile = new GridPane();
+            gridProfile.setHgap(10);
+            gridProfile.setVgap(8);
+
+            TextField txtProfFullName = new TextField(profile.get("fullName") != null ? profile.get("fullName").toString() : "");
+            TextField txtProfPhone = new TextField(profile.get("phone") != null ? profile.get("phone").toString() : "");
+            TextField txtProfEmail = new TextField(profile.get("email") != null ? profile.get("email").toString() : "");
+            TextField txtProfAddress = new TextField(profile.get("address") != null ? profile.get("address").toString() : "");
+            String cardInfo = profile.get("readerId") != null
+                    ? ("Mã thẻ #" + profile.get("readerId") + " (" + profile.get("cardStatus") + ")")
+                    : "Tài khoản nội bộ";
+            Label lblCardBadge = new Label(cardInfo);
+            lblCardBadge.setStyle("-fx-font-weight: bold; -fx-text-fill: #2563eb;");
+
+            gridProfile.addRow(0, new Label("Thẻ thư viện:"), lblCardBadge);
+            gridProfile.addRow(1, new Label("Họ và tên:"), txtProfFullName);
+            gridProfile.addRow(2, new Label("Số điện thoại:"), txtProfPhone);
+            gridProfile.addRow(3, new Label("Email:"), txtProfEmail);
+            gridProfile.addRow(4, new Label("Địa chỉ:"), txtProfAddress);
+            GridPane.setHgrow(txtProfFullName, Priority.ALWAYS);
+
+            Label lblProfileMsg = new Label();
+            lblProfileMsg.setWrapText(true);
+            Button btnSaveProfile = new Button("💾 Lưu Thông Tin Hồ Sơ");
+            btnSaveProfile.getStyleClass().add("btn-primary");
+            btnSaveProfile.setMaxWidth(Double.MAX_VALUE);
+            btnSaveProfile.setOnAction(ev -> {
+                String fn = txtProfFullName.getText().trim();
+                if (fn.isEmpty()) {
+                    lblProfileMsg.setStyle("-fx-text-fill: #dc2626;");
+                    lblProfileMsg.setText("Họ và tên không được để trống.");
+                    return;
+                }
+                try {
+                    Map<String, Object> up = new HashMap<>();
+                    up.put("fullName", fn);
+                    up.put("phone", txtProfPhone.getText().trim());
+                    up.put("email", txtProfEmail.getText().trim());
+                    up.put("address", txtProfAddress.getText().trim());
+                    Response r = socketClient.sendRequest(new Request("UPDATE_MY_PROFILE", up));
+                    if ("SUCCESS".equals(r.getStatus())) {
+                        currentUser.setFullName(fn);
+                        lblUserInfo.setText("Xin chào, " + fn + " (" + currentUser.getRole() + ")");
+                        lblProfileMsg.setStyle("-fx-text-fill: #16a34a;");
+                        lblProfileMsg.setText("✅ " + r.getMessage());
+                        showLiveToast("👤 Đã cập nhật hồ sơ cá nhân!");
+                    } else {
+                        lblProfileMsg.setStyle("-fx-text-fill: #dc2626;");
+                        lblProfileMsg.setText(r.getMessage());
+                    }
+                } catch (IOException ex) {
+                    lblProfileMsg.setStyle("-fx-text-fill: #dc2626;");
+                    lblProfileMsg.setText("Lỗi mạng: " + ex.getMessage());
+                }
+            });
+
+            // Section 2: Đổi mật khẩu (BCrypt)
+            Label lblPwdHeader = new Label("🔑 Đổi Mật Khẩu Đăng Nhập");
+            lblPwdHeader.setStyle("-fx-font-weight: bold; -fx-font-size: 13px;");
+            PasswordField txtCurPwd = new PasswordField();
+            txtCurPwd.setPromptText("Mật khẩu hiện tại...");
+            PasswordField txtNewPwd = new PasswordField();
+            txtNewPwd.setPromptText("Mật khẩu mới (>= 6 ký tự)...");
+            PasswordField txtConfirmNewPwd = new PasswordField();
+            txtConfirmNewPwd.setPromptText("Nhập lại mật khẩu mới...");
+            Label lblPwdMsg = new Label();
+            lblPwdMsg.setWrapText(true);
+
+            Button btnChangePwd = new Button("🔒 Đổi Mật Khẩu (BCrypt)");
+            btnChangePwd.getStyleClass().add("btn-success");
+            btnChangePwd.setMaxWidth(Double.MAX_VALUE);
+            btnChangePwd.setOnAction(ev -> {
+                String cur = txtCurPwd.getText();
+                String nw = txtNewPwd.getText();
+                String cf = txtConfirmNewPwd.getText();
+                if (cur.isEmpty() || nw.isEmpty()) {
+                    lblPwdMsg.setStyle("-fx-text-fill: #dc2626;");
+                    lblPwdMsg.setText("Vui lòng nhập đầy đủ mật khẩu hiện tại và mật khẩu mới.");
+                    return;
+                }
+                if (nw.length() < 6) {
+                    lblPwdMsg.setStyle("-fx-text-fill: #dc2626;");
+                    lblPwdMsg.setText("Mật khẩu mới phải có ít nhất 6 ký tự.");
+                    return;
+                }
+                if (!nw.equals(cf)) {
+                    lblPwdMsg.setStyle("-fx-text-fill: #dc2626;");
+                    lblPwdMsg.setText("Mật khẩu xác nhận không khớp.");
+                    return;
+                }
+                try {
+                    Map<String, Object> ch = new HashMap<>();
+                    ch.put("currentPassword", cur);
+                    ch.put("newPassword", nw);
+                    Response r = socketClient.sendRequest(new Request("CHANGE_MY_PASSWORD", ch));
+                    if ("SUCCESS".equals(r.getStatus())) {
+                        txtCurPwd.clear();
+                        txtNewPwd.clear();
+                        txtConfirmNewPwd.clear();
+                        lblPwdMsg.setStyle("-fx-text-fill: #16a34a;");
+                        lblPwdMsg.setText("✅ " + r.getMessage());
+                        showLiveToast("🔒 Đổi mật khẩu thành công!");
+                    } else {
+                        lblPwdMsg.setStyle("-fx-text-fill: #dc2626;");
+                        lblPwdMsg.setText(r.getMessage());
+                    }
+                } catch (IOException ex) {
+                    lblPwdMsg.setStyle("-fx-text-fill: #dc2626;");
+                    lblPwdMsg.setText("Lỗi mạng: " + ex.getMessage());
+                }
+            });
+
+            root.getChildren().addAll(
+                    gridProfile, lblProfileMsg, btnSaveProfile,
+                    new Separator(),
+                    lblPwdHeader, txtCurPwd, txtNewPwd, txtConfirmNewPwd, lblPwdMsg, btnChangePwd
+            );
+            dlg.getDialogPane().setContent(root);
+            dlg.showAndWait();
+        } catch (IOException e) {
+            showAlert("Lỗi kết nối", e.getMessage());
         }
     }
 

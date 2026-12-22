@@ -139,10 +139,13 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
 2. **Đăng Ký Độc Giả Tự Động (Reader Self-Registration)**:
    - Màn hình Đăng nhập tích hợp tab chuyên biệt **"ĐĂNG KÝ ĐỘC GIẢ"**, cho phép bạn đọc tự tạo tài khoản mới (vai trò mặc định `USER`) và tự động liên kết thẻ thư viện.
 
-3. **Cổng Độc Giả (USER Portal - Tự Phục Vụ: Mượn, Đặt Trước, Gia Hạn, Trả Sách & Thanh Toán QR)**:
-   - Tại **`📖 Kho Sách & E-Book`**: Độc giả (`USER`) có thể bấm **`📚 Mượn Sách Này`** (chọn thời hạn 7/14/30 ngày, tự động trừ tồn kho và tạo phiếu mượn gắn với thẻ độc giả) hoặc **`📌 Đặt Trước Sách`** trực tiếp.
-   - Tại **`📖 Sách Của Tôi`**: Bảng tổng hợp các sách đang mượn, quá hạn hoặc đã trả; tài khoản mới có sẵn 1 phiếu đang mượn và 1 phiếu quá hạn mẫu (`15.000 VNĐ`) để thử nghiệm ngay.
-   - Hỗ trợ đầy đủ **`🔄 Gia hạn +7 ngày`**, **`↩ Trả Sách`** (tự động hoàn kho & báo đặt trước), **`📥 Tải E-Book PDF`**, và **`💳 Thanh toán QR Phạt`** cho phiếu quá hạn.
+3. **Cổng Độc Giả (USER Portal - Tự Phục Vụ: Mượn, Đặt Trước, Gia Hạn, Trả Sách, Hóa Đơn QR & Hồ Sơ Cá Nhân)**:
+   - Tại **`📖 Kho Sách & E-Book`**: Độc giả (`USER`) có thể bấm **`📚 Mượn Sách Này`** (chọn thời hạn 7/14/30 ngày, tự động trừ tồn kho và tạo phiếu mượn gắn với thẻ độc giả), **`📌 Đặt Trước Sách`**, hoặc xuất danh sách sách CSV (**`📥 Xuất CSV`** qua `EXPORT_BOOKS_CSV`).
+   - Tại **`📖 Sách Của Tôi`** (giao diện 3 Tab trực quan):
+     - **Tab `📚 Phiếu Mượn & Gia Hạn`**: Tổng hợp các sách đang mượn, quá hạn hoặc đã trả (tài khoản mới có sẵn 1 phiếu đang mượn + 1 phiếu quá hạn mẫu `15.000 VNĐ`), hỗ trợ **`🔄 Gia hạn +7 ngày`**, **`↩ Trả Sách`**, **`📥 Tải E-Book PDF`** và **`💳 Thanh toán QR Phạt`**.
+     - **Tab `📌 Đơn Đặt Trước Của Tôi`**: Theo dõi trạng thái đơn đặt trước (`PENDING` / `NOTIFIED` / `FULFILLED` / `CANCELLED`) và nút **`❌ Hủy Đặt Trước`** chính chủ (`SELF_CANCEL_RESERVATION`, Server chặn chéo quyền `403`).
+     - **Tab `🧾 Lịch Sử Phạt & Hóa Đơn QR`**: Xem toàn bộ các khoản phạt (`UNPAID` / `PAID`), lý do trễ hạn và bấm **`💳 Thanh Toán QR`** trực tiếp cho các khoản phạt chưa đóng.
+   - Tại **`👤 Hồ sơ`** (thanh Topbar, hỗ trợ mọi vai trò `USER` / `STAFF` / `ADMIN`): Cho phép xem/cập nhật Họ tên, SĐT, Email, Địa chỉ (đồng bộ cả bảng `users` và `readers`) và **Đổi mật khẩu an toàn** (`CHANGE_MY_PASSWORD`, xác thực mật khẩu cũ + băm BCrypt).
 
 4. **Quản Lý Danh Mục Sách & Tài Nguyên Số (Book Management & Digital Assets)**:
    - Thêm, sửa, xóa đầu sách với đầy đủ thuộc tính: Mã sách, Tiêu đề, Tác giả, Thể loại, Năm xuất bản, Mã ISBN, Tổng số lượng và Số lượng khả dụng (`availableCopies`).
@@ -246,7 +249,7 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
     │           ├── LoginView.fxml               # Màn hình Đăng nhập, Xác thực 2FA, Đăng ký Độc giả & Dò tìm Server
     │           └── MainView.fxml                # Màn hình chính Dashboard, Quản lý, 2FA QR, QR Pay, Chatbot AI & Mini-Wireshark
     │
-    └── test/java/com/library/                   # [BỘ KIỂM THỬ TỰ ĐỘNG - 66/66 TESTS PASS]
+    └── test/java/com/library/                   # [BỘ KIỂM THỬ TỰ ĐỘNG - 67/67 TESTS PASS]
         ├── client/
         │   ├── MainViewLoadTest.java            # Kiểm tra tải và ánh xạ FXML an toàn
         │   ├── net/
@@ -268,7 +271,7 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
                 ├── AiChatbotServiceTest.java    # 7 bài test NLP AI: Tồn kho, Tác giả, Thể loại, Top sách, Quy chế phạt,...
                 ├── GeminiApiClientTest.java     # 3 bài test Google Gemini API: Key management, Mock handling & Fallback
                 ├── LibraryServiceTest.java      # 23 bài test nghiệp vụ mượn, trả, gia hạn, QR Payment & phạt,...
-                └── SocketSecurityAuthTest.java  # 6 bài test BCrypt, HMAC Token/Tamper, RBAC Socket 401/403, Kick/Logout, 2FA TOTP & USER Self-Service (6 tests)
+                └── SocketSecurityAuthTest.java  # 7 bài test BCrypt, HMAC Token/Tamper, RBAC Socket 401/403, Kick/Logout, 2FA TOTP, USER Self-Service & Hồ sơ/Đặt trước/Phạt/CSV (7 tests)
 ```
 
 ---
@@ -442,14 +445,14 @@ mvn test
 [INFO] Running com.library.server.service.AiChatbotServiceTest (7 tests)
 [INFO] Running com.library.server.service.GeminiApiClientTest (3 tests)
 [INFO] Running com.library.server.service.LibraryServiceTest (23 tests)
-[INFO] Running com.library.server.service.SocketSecurityAuthTest (6 tests)
+[INFO] Running com.library.server.service.SocketSecurityAuthTest (7 tests)
 [INFO] 
 [INFO] Results:
 [INFO] 
-[INFO] Tests run: 66, Failures: 0, Errors: 0, Skipped: 0
+[INFO] Tests run: 67, Failures: 0, Errors: 0, Skipped: 0
 [INFO] 
 [INFO] ------------------------------------------------------------------------
 [INFO] BUILD SUCCESS
 [INFO] ------------------------------------------------------------------------
 ```
-🎯 **Kết quả**: **66/66 bài test vượt qua thành công (100% Pass)**.
+🎯 **Kết quả**: **67/67 bài test vượt qua thành công (100% Pass)**.

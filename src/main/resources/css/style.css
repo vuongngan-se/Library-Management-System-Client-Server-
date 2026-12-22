@@ -403,4 +403,44 @@
     -fx-border-radius: 8px;
 }
 
+/* ================= TAB PANE (USER PORTAL) ================= */
+.tab-pane .tab-header-area .tab-header-background {
+    -fx-background-color: transparent;
+}
+
+.tab-pane .tab-header-area {
+    -fx-padding: 0 0 6px 0;
+}
+
+.tab-pane .tab {
+    -fx-background-color: #e2e8f0;
+    -fx-background-radius: 8px 8px 0 0;
+    -fx-padding: 7px 16px;
+    -fx-cursor: hand;
+}
+
+.tab-pane .tab:hover {
+    -fx-background-color: #cbd5e1;
+}
+
+.tab-pane .tab:selected {
+    -fx-background-color: #2563eb;
+    -fx-focus-color: transparent;
+    -fx-faint-focus-color: transparent;
+}
+
+.tab-pane .tab .tab-label {
+    -fx-text-fill: #334155;
+    -fx-font-weight: bold;
+    -fx-font-size: 13px;
+}
+
+.tab-pane .tab:selected .tab-label {
+    -fx-text-fill: #ffffff;
+}
+
+.tab-pane > .tab-content-area {
+    -fx-background-color: transparent;
+}
+
 

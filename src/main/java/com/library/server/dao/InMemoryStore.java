@@ -487,7 +487,19 @@ public class InMemoryStore {
                         ps.setString(3, user.getStatus());
                         ps.setInt(4, user.getUserId());
                     }
-                    ps.executeUpdate();
+                    int aff = ps.executeUpdate();
+                    if (aff > 0) {
+                        User existing = users.get(user.getUserId());
+                        if (existing != null) {
+                            existing.setFullName(user.getFullName());
+                            existing.setRole(user.getRole());
+                            existing.setStatus(user.getStatus());
+                            if (user.getPassword() != null && !user.getPassword().trim().isEmpty()) {
+                                existing.setPassword(user.getPassword());
+                            }
+                        }
+                        return true;
+                    }
                 }
             } catch (Exception e) {
                 e.printStackTrace();
@@ -514,7 +526,12 @@ public class InMemoryStore {
                     PreparedStatement ps = conn.prepareStatement(sql);
                     ps.setString(1, newPassword);
                     ps.setInt(2, userId);
-                    ps.executeUpdate();
+                    int aff = ps.executeUpdate();
+                    if (aff > 0) {
+                        User u = users.get(userId);
+                        if (u != null) u.setPassword(newPassword);
+                        return true;
+                    }
                 }
             } catch (Exception e) {
                 e.printStackTrace();
@@ -1264,7 +1281,12 @@ public class InMemoryStore {
                     PreparedStatement ps = conn.prepareStatement(sql);
                     ps.setString(1, status);
                     ps.setInt(2, reservationId);
-                    ps.executeUpdate();
+                    int aff = ps.executeUpdate();
+                    if (aff > 0) {
+                        Reservation r = reservations.get(reservationId);
+                        if (r != null) r.setStatus(status);
+                        return true;
+                    }
                 }
             } catch (Exception ignored) {}
         }

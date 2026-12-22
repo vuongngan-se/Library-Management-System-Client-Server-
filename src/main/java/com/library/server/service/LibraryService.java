@@ -80,6 +80,18 @@ public class LibraryService {
                     return handleSelfReturnBorrowing(request);
                 case "SELF_RESERVE_BOOK":
                     return handleSelfReserveBook(request);
+                case "GET_MY_RESERVATIONS":
+                    return handleGetMyReservations(request);
+                case "SELF_CANCEL_RESERVATION":
+                    return handleSelfCancelReservation(request);
+                case "GET_MY_FINES":
+                    return handleGetMyFines(request);
+                case "GET_MY_PROFILE":
+                    return handleGetMyProfile(request);
+                case "UPDATE_MY_PROFILE":
+                    return handleUpdateMyProfile(request);
+                case "CHANGE_MY_PASSWORD":
+                    return handleChangeMyPassword(request);
                 case "GET_FINES":
                     return Response.success("Lấy danh sách phiếu phạt thành công", InMemoryStore.getAllFines());
                 case "PAY_FINE":
@@ -455,8 +467,32 @@ public class LibraryService {
         String uname = (actor != null && actor.getUsername() != null && !actor.getUsername().trim().isEmpty())
                 ? actor.getUsername().trim() : fallbackUsername;
 
+        List<Reader> allReaders = InMemoryStore.getAllReaders();
+        // 1. Ưu tiên liên kết chính xác qua userId trong lịch sử mượn (an toàn kể cả khi nhiều độc giả trùng tên)
+        if (actor != null && actor.getUserId() > 0) {
+            for (Borrowing b : InMemoryStore.getAllBorrowings()) {
+                if (b.getUserId() == actor.getUserId() && b.getReaderId() > 0) {
+                    for (Reader r : allReaders) {
+                        if (r.getReaderId() == b.getReaderId()) {
+                            return r;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Liên kết theo email mặc định gắn username
+        if (uname != null && !uname.isEmpty()) {
+            String defaultEmail = uname + "@smartlib.local";
+            for (Reader r : allReaders) {
+                if (r.getEmail() != null && r.getEmail().equalsIgnoreCase(defaultEmail)) {
+                    return r;
+                }
+            }
+        }
+
         if (displayName != null && !displayName.isEmpty()) {
-            for (Reader r : InMemoryStore.getAllReaders()) {
+            for (Reader r : allReaders) {
                 if (r.getFullName() != null && r.getFullName().equalsIgnoreCase(displayName)) {
                     return r;
                 }
@@ -739,6 +775,187 @@ public class LibraryService {
         r.setBookId(bookId);
         r.setNotes(map.get("notes") != null ? map.get("notes").toString() : "Độc giả tự đặt trước qua SmartLib");
         return handleCreateReservation(r);
+    }
+
+    private Response handleGetMyReservations(Request request) {
+        Map<?, ?> map = (request != null && request.getData() instanceof Map)
+                ? mapper.convertValue(request.getData(), Map.class) : Collections.emptyMap();
+        User actor = resolveRequestActor(request, map);
+        String username = actor != null ? actor.getUsername() : (map.get("username") != null ? map.get("username").toString() : "");
+        String fullName = actor != null ? actor.getFullName() : (map.get("fullName") != null ? map.get("fullName").toString() : username);
+
+        Reader reader = ensureReaderForUser(actor, fullName, username);
+        int readerId = reader != null ? reader.getReaderId() : 0;
+
+        List<Reservation> mine = new ArrayList<>();
+        for (Reservation r : InMemoryStore.getAllReservations()) {
+            boolean match = (readerId > 0 && r.getReaderId() == readerId)
+                    || (r.getReaderName() != null && !fullName.isEmpty() && r.getReaderName().equalsIgnoreCase(fullName));
+            if (match) {
+                mine.add(r);
+            }
+        }
+        mine.sort((a, b) -> Integer.compare(b.getReservationId(), a.getReservationId()));
+        return Response.success("Lấy danh sách đặt trước cá nhân thành công", mine);
+    }
+
+    private Response handleSelfCancelReservation(Request request) {
+        if (request == null || request.getData() == null) {
+            return Response.error("Thiếu mã đơn đặt trước cần hủy.");
+        }
+        Map<?, ?> map = (request.getData() instanceof Map)
+                ? mapper.convertValue(request.getData(), Map.class)
+                : Collections.singletonMap("reservationId", request.getData());
+        int resId;
+        try {
+            resId = Integer.parseInt(map.get("reservationId").toString());
+        } catch (Exception e) {
+            return Response.error("Mã đơn đặt trước không hợp lệ.");
+        }
+
+        User actor = resolveRequestActor(request, map);
+        String username = actor != null ? actor.getUsername() : (map.get("username") != null ? map.get("username").toString() : "");
+        String fullName = actor != null ? actor.getFullName() : (map.get("fullName") != null ? map.get("fullName").toString() : username);
+        Reader reader = ensureReaderForUser(actor, fullName, username);
+
+        Reservation target = InMemoryStore.getAllReservations().stream()
+                .filter(r -> r.getReservationId() == resId)
+                .findFirst().orElse(null);
+        if (target == null) {
+            return Response.error("Không tìm thấy đơn đặt trước #" + resId);
+        }
+        if (reader != null) {
+            boolean isOwner = (target.getReaderId() > 0 && reader.getReaderId() > 0)
+                    ? (target.getReaderId() == reader.getReaderId())
+                    : (target.getReaderName() != null && target.getReaderName().equalsIgnoreCase(reader.getFullName()));
+            if (!isOwner) {
+                return Response.error("403 Forbidden: Bạn chỉ có thể hủy đơn đặt trước của chính mình.");
+            }
+        }
+        if ("CANCELLED".equalsIgnoreCase(target.getStatus()) || "FULFILLED".equalsIgnoreCase(target.getStatus())) {
+            return Response.error("Không thể hủy đơn đặt trước đang ở trạng thái '" + target.getStatus() + "'.");
+        }
+        return handleCancelReservation(resId);
+    }
+
+    private Response handleGetMyFines(Request request) {
+        Map<?, ?> map = (request != null && request.getData() instanceof Map)
+                ? mapper.convertValue(request.getData(), Map.class) : Collections.emptyMap();
+        User actor = resolveRequestActor(request, map);
+        String username = actor != null ? actor.getUsername() : (map.get("username") != null ? map.get("username").toString() : "");
+        String fullName = actor != null ? actor.getFullName() : (map.get("fullName") != null ? map.get("fullName").toString() : username);
+        int userId = actor != null ? actor.getUserId() : (map.get("userId") != null ? Integer.parseInt(map.get("userId").toString()) : 0);
+
+        Reader reader = ensureReaderForUser(actor, fullName, username);
+        int readerId = reader != null ? reader.getReaderId() : 0;
+
+        Set<Integer> myBorrowingIds = new HashSet<>();
+        for (Borrowing b : InMemoryStore.getAllBorrowings()) {
+            boolean match = (userId > 0 && b.getUserId() == userId)
+                    || (readerId > 0 && b.getReaderId() == readerId)
+                    || (b.getReaderName() != null && !fullName.isEmpty() && b.getReaderName().equalsIgnoreCase(fullName));
+            if (match) {
+                myBorrowingIds.add(b.getBorrowingId());
+            }
+        }
+
+        List<Fine> myFines = new ArrayList<>();
+        for (Fine f : InMemoryStore.getAllFines()) {
+            boolean match = myBorrowingIds.contains(f.getBorrowingId())
+                    || (readerId > 0 && f.getReaderId() == readerId)
+                    || (f.getReaderName() != null && !fullName.isEmpty() && f.getReaderName().equalsIgnoreCase(fullName));
+            if (match) {
+                myFines.add(f);
+            }
+        }
+        myFines.sort((a, b) -> Integer.compare(b.getFineId(), a.getFineId()));
+        return Response.success("Lấy lịch sử tiền phạt cá nhân thành công", myFines);
+    }
+
+    private Response handleGetMyProfile(Request request) {
+        Map<?, ?> map = (request != null && request.getData() instanceof Map)
+                ? mapper.convertValue(request.getData(), Map.class) : Collections.emptyMap();
+        User actor = resolveRequestActor(request, map);
+        if (actor == null) {
+            return Response.error("Không tìm thấy thông tin tài khoản đang đăng nhập.");
+        }
+        Reader reader = ensureReaderForUser(actor, actor.getFullName(), actor.getUsername());
+        return Response.success("Lấy hồ sơ cá nhân thành công", buildProfileMap(actor, reader));
+    }
+
+    private Response handleUpdateMyProfile(Request request) {
+        if (request == null || !(request.getData() instanceof Map)) {
+            return Response.error("Dữ liệu cập nhật hồ sơ không hợp lệ.");
+        }
+        Map<?, ?> map = mapper.convertValue(request.getData(), Map.class);
+        User actor = resolveRequestActor(request, map);
+        if (actor == null) {
+            return Response.error("Không xác định được tài khoản.");
+        }
+        String newFullName = map.get("fullName") != null ? map.get("fullName").toString().trim() : "";
+        if (newFullName.isEmpty()) {
+            return Response.error("Họ và tên không được để trống.");
+        }
+        String phone = map.get("phone") != null ? map.get("phone").toString().trim() : "";
+        String email = map.get("email") != null ? map.get("email").toString().trim() : "";
+        String address = map.get("address") != null ? map.get("address").toString().trim() : "";
+
+        Reader reader = ensureReaderForUser(actor, actor.getFullName(), actor.getUsername());
+        actor.setFullName(newFullName);
+        InMemoryStore.updateUser(new User(actor.getUserId(), actor.getUsername(), null, newFullName, actor.getRole(), actor.getStatus()));
+
+        if (reader != null) {
+            reader.setFullName(newFullName);
+            reader.setPhone(phone);
+            reader.setEmail(email);
+            reader.setAddress(address);
+            InMemoryStore.saveReader(reader);
+            ChatManager.broadcast(new ChatMessage("SYSTEM", "Hệ thống", "SYSTEM",
+                    "Hồ sơ độc giả '" + newFullName + "' vừa được cập nhật.", "SYNC_READERS"));
+        }
+        return Response.success("Cập nhật hồ sơ cá nhân thành công!", buildProfileMap(actor, reader));
+    }
+
+    private Response handleChangeMyPassword(Request request) {
+        if (request == null || !(request.getData() instanceof Map)) {
+            return Response.error("Dữ liệu đổi mật khẩu không hợp lệ.");
+        }
+        Map<?, ?> map = mapper.convertValue(request.getData(), Map.class);
+        User actor = resolveRequestActor(request, map);
+        if (actor == null) {
+            return Response.error("Không xác định được tài khoản.");
+        }
+        String currentPassword = map.get("currentPassword") != null ? map.get("currentPassword").toString() : "";
+        String newPassword = map.get("newPassword") != null ? map.get("newPassword").toString() : "";
+        if (!SecurityAuthService.verifyPassword(currentPassword, actor.getPassword())) {
+            return Response.error("Mật khẩu hiện tại không chính xác.");
+        }
+        if (newPassword.trim().length() < 6) {
+            return Response.error("Mật khẩu mới phải có ít nhất 6 ký tự.");
+        }
+
+        boolean ok = InMemoryStore.resetPassword(actor.getUserId(), SecurityAuthService.hashPassword(newPassword));
+        if (ok) {
+            return Response.success("Đổi mật khẩu thành công! Mật khẩu mới đã được băm BCrypt an toàn.", true);
+        }
+        return Response.error("Không thể cập nhật mật khẩu.");
+    }
+
+    private Map<String, Object> buildProfileMap(User user, Reader reader) {
+        Map<String, Object> info = new HashMap<>();
+        info.put("userId", user.getUserId());
+        info.put("username", user.getUsername());
+        info.put("fullName", user.getFullName());
+        info.put("role", user.getRole());
+        info.put("status", user.getStatus());
+        if (reader != null) {
+            info.put("readerId", reader.getReaderId());
+            info.put("phone", reader.getPhone() != null ? reader.getPhone() : "");
+            info.put("email", reader.getEmail() != null ? reader.getEmail() : "");
+            info.put("address", reader.getAddress() != null ? reader.getAddress() : "");
+            info.put("cardStatus", reader.getCardStatus() != null ? reader.getCardStatus() : "ACTIVE");
+        }
+        return info;
     }
 
     private Response handleBorrowBooks(Object data) {

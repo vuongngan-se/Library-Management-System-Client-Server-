@@ -471,4 +471,190 @@ public class SocketSecurityAuthTest {
             assertEquals(beforeAvail, afterReturnAvail);
         }
     }
+
+    @Test
+    @DisplayName("7. USER CSV Export, Personal Profile/Password Change, My Reservations Cancel & My Fines Over TCP")
+    void testUserProfilePasswordMyReservationsFinesAndCsvExportOverTcp() throws Exception {
+        String uname = "portal_pro_" + System.currentTimeMillis();
+        Map<String, String> reg = new HashMap<>();
+        reg.put("username", uname);
+        reg.put("password", "initpass1");
+        reg.put("fullName", "Độc Giả Hồ Sơ " + uname);
+
+        int myReaderId;
+        try (Socket sock = new Socket("127.0.0.1", port);
+             DataInputStream dis = new DataInputStream(sock.getInputStream());
+             DataOutputStream dos = new DataOutputStream(sock.getOutputStream())) {
+
+            NetworkUtils.sendJson(dos, new Request("REGISTER", reg));
+            assertEquals("SUCCESS", NetworkUtils.readJson(dis, Response.class).getStatus());
+
+            Map<String, String> creds = new HashMap<>();
+            creds.put("username", uname);
+            creds.put("password", "initpass1");
+            NetworkUtils.sendJson(dos, new Request("LOGIN", creds));
+            Response loginResp = NetworkUtils.readJson(dis, Response.class);
+            assertEquals("SUCCESS", loginResp.getStatus());
+            User user = NetworkUtils.getMapper().convertValue(loginResp.getData(), User.class);
+            String userToken = user.getSessionToken();
+
+            // 1. USER được phép xuất danh sách sách CSV (EXPORT_BOOKS_CSV không còn bị 403)
+            NetworkUtils.sendJson(dos, new Request("EXPORT_BOOKS_CSV", null, userToken));
+            Response csvResp = NetworkUtils.readJson(dis, Response.class);
+            assertEquals("SUCCESS", csvResp.getStatus(), "USER phải xuất được danh sách sách CSV");
+            Map<?, ?> csvMap = NetworkUtils.getMapper().convertValue(csvResp.getData(), Map.class);
+            assertTrue(csvMap.get("csvData").toString().contains("Mã sách"));
+
+            // 2. Xem & cập nhật hồ sơ cá nhân (GET_MY_PROFILE / UPDATE_MY_PROFILE)
+            NetworkUtils.sendJson(dos, new Request("GET_MY_PROFILE", null, userToken));
+            Response profResp = NetworkUtils.readJson(dis, Response.class);
+            assertEquals("SUCCESS", profResp.getStatus());
+            Map<?, ?> profMap = NetworkUtils.getMapper().convertValue(profResp.getData(), Map.class);
+            assertEquals(uname, profMap.get("username"));
+            myReaderId = Integer.parseInt(profMap.get("readerId").toString());
+            assertTrue(myReaderId > 0);
+            assertEquals("ACTIVE", profMap.get("cardStatus"));
+
+            String updatedFullName = "Độc Giả Đã Cập Nhật " + uname;
+            Map<String, String> updProf = new HashMap<>();
+            updProf.put("fullName", updatedFullName);
+            updProf.put("phone", "0909123456");
+            updProf.put("email", uname + "@vku.udn.vn");
+            updProf.put("address", "470 Trần Đại Nghĩa, Đà Nẵng");
+            NetworkUtils.sendJson(dos, new Request("UPDATE_MY_PROFILE", updProf, userToken));
+            Response updResp = NetworkUtils.readJson(dis, Response.class);
+            assertEquals("SUCCESS", updResp.getStatus());
+            Map<?, ?> updatedMap = NetworkUtils.getMapper().convertValue(updResp.getData(), Map.class);
+            assertEquals(updatedFullName, updatedMap.get("fullName"));
+            assertEquals("0909123456", updatedMap.get("phone"));
+            assertEquals(uname + "@vku.udn.vn", updatedMap.get("email"));
+            assertEquals("470 Trần Đại Nghĩa, Đà Nẵng", updatedMap.get("address"));
+
+            NetworkUtils.sendJson(dos, new Request("GET_MY_PROFILE", null, userToken));
+            Map<?, ?> profReload = NetworkUtils.getMapper().convertValue(
+                    NetworkUtils.readJson(dis, Response.class).getData(), Map.class);
+            assertEquals("0909123456", profReload.get("phone"));
+
+            // 3. Tự đổi mật khẩu (CHANGE_MY_PASSWORD): sai mật khẩu cũ -> ERROR, đúng -> SUCCESS & đăng nhập lại được
+            Map<String, String> wrongPass = new HashMap<>();
+            wrongPass.put("currentPassword", "wrongpass");
+            wrongPass.put("newPassword", "newpass999");
+            NetworkUtils.sendJson(dos, new Request("CHANGE_MY_PASSWORD", wrongPass, userToken));
+            assertEquals("ERROR", NetworkUtils.readJson(dis, Response.class).getStatus());
+
+            Map<String, String> rightPass = new HashMap<>();
+            rightPass.put("currentPassword", "initpass1");
+            rightPass.put("newPassword", "newpass999");
+            NetworkUtils.sendJson(dos, new Request("CHANGE_MY_PASSWORD", rightPass, userToken));
+            assertEquals("SUCCESS", NetworkUtils.readJson(dis, Response.class).getStatus());
+        }
+
+        // Mở phiên Socket mới (tách tải dưới ngưỡng Rate Limit 15 req/s) & đăng nhập bằng mật khẩu mới
+        try (Socket sock2 = new Socket("127.0.0.1", port);
+             DataInputStream dis2 = new DataInputStream(sock2.getInputStream());
+             DataOutputStream dos2 = new DataOutputStream(sock2.getOutputStream())) {
+            Map<String, String> newCreds = new HashMap<>();
+            newCreds.put("username", uname);
+            newCreds.put("password", "newpass999");
+            NetworkUtils.sendJson(dos2, new Request("LOGIN", newCreds));
+            Response login2 = NetworkUtils.readJson(dis2, Response.class);
+            assertEquals("SUCCESS", login2.getStatus(),
+                    "Phải đăng nhập thành công bằng mật khẩu mới sau khi đổi");
+            String userToken2 = NetworkUtils.getMapper().convertValue(login2.getData(), User.class).getSessionToken();
+
+            // 4. Đặt trước sách #107 -> GET_MY_RESERVATIONS -> chặn hủy đơn người khác (403) -> tự hủy đơn mình
+            Map<String, Object> resReq = new HashMap<>();
+            resReq.put("bookId", 107);
+            resReq.put("notes", "Test đặt trước & tự hủy");
+            NetworkUtils.sendJson(dos2, new Request("SELF_RESERVE_BOOK", resReq, userToken2));
+            Response resCreate = NetworkUtils.readJson(dis2, Response.class);
+            assertEquals("SUCCESS", resCreate.getStatus(), resCreate.getMessage());
+            int myResId = Integer.parseInt(NetworkUtils.getMapper()
+                    .convertValue(resCreate.getData(), Map.class).get("reservationId").toString());
+
+            NetworkUtils.sendJson(dos2, new Request("GET_MY_RESERVATIONS", null, userToken2));
+            Response myResResp = NetworkUtils.readJson(dis2, Response.class);
+            assertEquals("SUCCESS", myResResp.getStatus(), myResResp.getMessage());
+            List<?> myResList = (List<?>) myResResp.getData();
+            assertTrue(myResList.stream().anyMatch(item -> {
+                Map<?, ?> m = NetworkUtils.getMapper().convertValue(item, Map.class);
+                return Integer.parseInt(m.get("reservationId").toString()) == myResId;
+            }));
+
+            int otherResId = InMemoryStore.getAllReservations().stream()
+                    .filter(r -> r.getReaderId() != myReaderId)
+                    .findFirst()
+                    .map(com.library.common.model.Reservation::getReservationId)
+                    .orElse(0);
+            if (otherResId == 0) {
+                com.library.common.model.Reservation foreignRes = new com.library.common.model.Reservation();
+                foreignRes.setReaderId(1);
+                foreignRes.setReaderName("Độc Giả Khác");
+                foreignRes.setBookId(108);
+                foreignRes.setBookTitle("Sách Khác");
+                foreignRes.setReserveDate(java.time.LocalDate.now().toString());
+                foreignRes.setStatus("PENDING");
+                InMemoryStore.saveReservation(foreignRes);
+                otherResId = foreignRes.getReservationId();
+            }
+            Map<String, Object> hijackCancel = new HashMap<>();
+            hijackCancel.put("reservationId", otherResId);
+            NetworkUtils.sendJson(dos2, new Request("SELF_CANCEL_RESERVATION", hijackCancel, userToken2));
+            Response hijackCancelResp = NetworkUtils.readJson(dis2, Response.class);
+            assertEquals("ERROR", hijackCancelResp.getStatus());
+            assertTrue(hijackCancelResp.getMessage().contains("403"),
+                    "Phải chặn 403 khi tự hủy đơn đặt trước của người khác: " + hijackCancelResp.getMessage());
+
+            Map<String, Object> cancelMine = new HashMap<>();
+            cancelMine.put("reservationId", myResId);
+            NetworkUtils.sendJson(dos2, new Request("SELF_CANCEL_RESERVATION", cancelMine, userToken2));
+            Response cancelMineResp = NetworkUtils.readJson(dis2, Response.class);
+            assertEquals("SUCCESS", cancelMineResp.getStatus(), cancelMineResp.getMessage());
+
+            NetworkUtils.sendJson(dos2, new Request("GET_MY_RESERVATIONS", null, userToken2));
+            List<?> afterCancelList = (List<?>) NetworkUtils.readJson(dis2, Response.class).getData();
+            assertTrue(afterCancelList.stream().anyMatch(item -> {
+                Map<?, ?> m = NetworkUtils.getMapper().convertValue(item, Map.class);
+                return Integer.parseInt(m.get("reservationId").toString()) == myResId
+                        && "CANCELLED".equalsIgnoreCase(String.valueOf(m.get("status")));
+            }));
+
+            // 5. Kích hoạt phiếu mẫu OVERDUE -> tạo QR phạt -> kiểm tra GET_MY_FINES hiển thị UNPAID rồi PAID
+            NetworkUtils.sendJson(dos2, new Request("GET_MY_BORROWINGS", null, userToken2));
+            List<?> myBorrowings = (List<?>) NetworkUtils.readJson(dis2, Response.class).getData();
+            int overdueBorrowingId = myBorrowings.stream()
+                    .map(item -> NetworkUtils.getMapper().convertValue(item, Map.class))
+                    .filter(m -> "OVERDUE".equals(m.get("status")))
+                    .map(m -> Integer.parseInt(m.get("borrowingId").toString()))
+                    .findFirst().orElseThrow();
+
+            Map<String, Object> qrReq = new HashMap<>();
+            qrReq.put("borrowingId", overdueBorrowingId);
+            NetworkUtils.sendJson(dos2, new Request("CREATE_QR_PAYMENT", qrReq, userToken2));
+            Response qrResp = NetworkUtils.readJson(dis2, Response.class);
+            assertEquals("SUCCESS", qrResp.getStatus(), qrResp.getMessage());
+            int fineId = Integer.parseInt(NetworkUtils.getMapper()
+                    .convertValue(qrResp.getData(), Map.class).get("fineId").toString());
+
+            NetworkUtils.sendJson(dos2, new Request("GET_MY_FINES", null, userToken2));
+            Response finesResp = NetworkUtils.readJson(dis2, Response.class);
+            assertEquals("SUCCESS", finesResp.getStatus(), finesResp.getMessage());
+            List<?> myFines = (List<?>) finesResp.getData();
+            assertTrue(myFines.stream().anyMatch(item -> {
+                Map<?, ?> f = NetworkUtils.getMapper().convertValue(item, Map.class);
+                return Integer.parseInt(f.get("fineId").toString()) == fineId
+                        && Double.parseDouble(f.get("amount").toString()) >= 15000.0
+                        && "UNPAID".equalsIgnoreCase(String.valueOf(f.get("status")));
+            }));
+
+            assertTrue(InMemoryStore.payFine(fineId));
+            NetworkUtils.sendJson(dos2, new Request("GET_MY_FINES", null, userToken2));
+            List<?> paidFines = (List<?>) NetworkUtils.readJson(dis2, Response.class).getData();
+            assertTrue(paidFines.stream().anyMatch(item -> {
+                Map<?, ?> f = NetworkUtils.getMapper().convertValue(item, Map.class);
+                return Integer.parseInt(f.get("fineId").toString()) == fineId
+                        && "PAID".equalsIgnoreCase(String.valueOf(f.get("status")));
+            }));
+        }
+    }
 }
