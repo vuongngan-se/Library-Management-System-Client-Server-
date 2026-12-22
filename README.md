@@ -139,10 +139,10 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
 2. **Đăng Ký Độc Giả Tự Động (Reader Self-Registration)**:
    - Màn hình Đăng nhập tích hợp tab chuyên biệt **"ĐĂNG KÝ ĐỘC GIẢ"**, cho phép bạn đọc tự tạo tài khoản mới (vai trò mặc định `USER`) và tự động liên kết thẻ thư viện.
 
-3. **Cổng Độc Giả (USER Portal - "Sách Của Tôi")**:
-   - Giao diện thiết kế riêng cho bạn đọc: Bảng tổng hợp các sách mình đang mượn, ngày mượn, hạn trả và số ngày còn lại.
-   - Nút **"Gia hạn sách trực tuyến" (+7 ngày)**: Độc giả tự gia hạn sách mượn trực tiếp mà không cần đến quầy thủ thư.
-   - Nút **"📥 Tải E-Book PDF"** & **"💳 Thanh toán QR Phạt"**: Cho phép độc giả tải bản đọc E-Book PDF trực tiếp qua TCP Socket hoặc tạo mã QR thanh toán trực tuyến cho phiếu mượn có phát sinh tiền phạt.
+3. **Cổng Độc Giả (USER Portal - Tự Phục Vụ: Mượn, Đặt Trước, Gia Hạn, Trả Sách & Thanh Toán QR)**:
+   - Tại **`📖 Kho Sách & E-Book`**: Độc giả (`USER`) có thể bấm **`📚 Mượn Sách Này`** (chọn thời hạn 7/14/30 ngày, tự động trừ tồn kho và tạo phiếu mượn gắn với thẻ độc giả) hoặc **`📌 Đặt Trước Sách`** trực tiếp.
+   - Tại **`📖 Sách Của Tôi`**: Bảng tổng hợp các sách đang mượn, quá hạn hoặc đã trả; tài khoản mới có sẵn 1 phiếu đang mượn và 1 phiếu quá hạn mẫu (`15.000 VNĐ`) để thử nghiệm ngay.
+   - Hỗ trợ đầy đủ **`🔄 Gia hạn +7 ngày`**, **`↩ Trả Sách`** (tự động hoàn kho & báo đặt trước), **`📥 Tải E-Book PDF`**, và **`💳 Thanh toán QR Phạt`** cho phiếu quá hạn.
 
 4. **Quản Lý Danh Mục Sách & Tài Nguyên Số (Book Management & Digital Assets)**:
    - Thêm, sửa, xóa đầu sách với đầy đủ thuộc tính: Mã sách, Tiêu đề, Tác giả, Thể loại, Năm xuất bản, Mã ISBN, Tổng số lượng và Số lượng khả dụng (`availableCopies`).
@@ -246,7 +246,7 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
     │           ├── LoginView.fxml               # Màn hình Đăng nhập, Xác thực 2FA, Đăng ký Độc giả & Dò tìm Server
     │           └── MainView.fxml                # Màn hình chính Dashboard, Quản lý, 2FA QR, QR Pay, Chatbot AI & Mini-Wireshark
     │
-    └── test/java/com/library/                   # [BỘ KIỂM THỬ TỰ ĐỘNG - 65/65 TESTS PASS]
+    └── test/java/com/library/                   # [BỘ KIỂM THỬ TỰ ĐỘNG - 66/66 TESTS PASS]
         ├── client/
         │   ├── MainViewLoadTest.java            # Kiểm tra tải và ánh xạ FXML an toàn
         │   ├── net/
@@ -268,7 +268,7 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
                 ├── AiChatbotServiceTest.java    # 7 bài test NLP AI: Tồn kho, Tác giả, Thể loại, Top sách, Quy chế phạt,...
                 ├── GeminiApiClientTest.java     # 3 bài test Google Gemini API: Key management, Mock handling & Fallback
                 ├── LibraryServiceTest.java      # 23 bài test nghiệp vụ mượn, trả, gia hạn, QR Payment & phạt,...
-                └── SocketSecurityAuthTest.java  # 5 bài test BCrypt, HMAC Token/Tamper, RBAC Socket 401/403, Kick/Logout & 2FA TOTP (5 tests)
+                └── SocketSecurityAuthTest.java  # 6 bài test BCrypt, HMAC Token/Tamper, RBAC Socket 401/403, Kick/Logout, 2FA TOTP & USER Self-Service (6 tests)
 ```
 
 ---
@@ -442,14 +442,14 @@ mvn test
 [INFO] Running com.library.server.service.AiChatbotServiceTest (7 tests)
 [INFO] Running com.library.server.service.GeminiApiClientTest (3 tests)
 [INFO] Running com.library.server.service.LibraryServiceTest (23 tests)
-[INFO] Running com.library.server.service.SocketSecurityAuthTest (5 tests)
+[INFO] Running com.library.server.service.SocketSecurityAuthTest (6 tests)
 [INFO] 
 [INFO] Results:
 [INFO] 
-[INFO] Tests run: 65, Failures: 0, Errors: 0, Skipped: 0
+[INFO] Tests run: 66, Failures: 0, Errors: 0, Skipped: 0
 [INFO] 
 [INFO] ------------------------------------------------------------------------
 [INFO] BUILD SUCCESS
 [INFO] ------------------------------------------------------------------------
 ```
-🎯 **Kết quả**: **65/65 bài test vượt qua thành công (100% Pass)**.
+🎯 **Kết quả**: **66/66 bài test vượt qua thành công (100% Pass)**.

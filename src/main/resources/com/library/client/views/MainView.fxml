@@ -278,6 +278,12 @@
                                     <TextField fx:id="txtBookIsbn" />
 
                                     <Region VBox.vgrow="ALWAYS" />
+                                    <VBox fx:id="boxReaderSelfService" managed="false" spacing="8.0" visible="false">
+                                        <children>
+                                            <Button fx:id="btnSelfBorrowBook" maxWidth="Infinity" onAction="#handleSelfBorrowBook" styleClass="btn-success" text="📚 Mượn Sách Này" />
+                                            <Button fx:id="btnSelfReserveBook" maxWidth="Infinity" onAction="#handleSelfReserveBook" styleClass="btn-warning" text="📌 Đặt Trước Sách" />
+                                        </children>
+                                    </VBox>
                                     <HBox fx:id="boxBookCrudButtons" spacing="8.0">
                                         <children>
                                             <Button fx:id="btnAddBook" maxWidth="Infinity" onAction="#handleAddBook" styleClass="btn-success" text="Thêm" HBox.hgrow="ALWAYS" />
@@ -760,30 +766,34 @@
             <!-- My Borrowings View (Dành riêng cho Độc giả - USER Portal) -->
             <VBox fx:id="viewMyBorrowings" spacing="15.0" visible="false">
                 <children>
-                    <HBox alignment="CENTER_LEFT" spacing="12.0">
+                    <HBox alignment="CENTER_LEFT" spacing="10.0">
                         <children>
-                            <Label styleClass="view-title" text="📖 Sách Của Tôi &amp; Gia Hạn Trực Tuyến" />
+                            <Label styleClass="view-title" text="📖 Sách Của Tôi &amp; Tự Phục Vụ" />
                             <Region HBox.hgrow="ALWAYS" />
-                            <Button onAction="#loadMyBorrowingsData" styleClass="btn-secondary" text="⚡ Tải lại danh sách" />
+                            <Button onAction="#loadMyBorrowingsData" styleClass="btn-secondary" text="⚡ Tải lại" />
                             <Button fx:id="btnDownloadMyEbook" onAction="#handleDownloadMyBorrowingEbook" styleClass="btn-primary" text="📥 Tải E-Book" />
+                            <Button fx:id="btnRenewMyBorrowing" onAction="#handleRenewMyBorrowing" styleClass="btn-success" text="🔄 Gia hạn +7 ngày" />
+                            <Button fx:id="btnReturnMyBorrowing" onAction="#handleReturnMyBorrowing" styleClass="btn-warning" text="↩ Trả Sách" />
                             <Button fx:id="btnPayMyFineQr" onAction="#handlePayMyBorrowingFineQr" styleClass="btn-info" text="💳 Thanh toán QR Phạt" />
-                            <Button fx:id="btnRenewMyBorrowing" onAction="#handleRenewMyBorrowing" styleClass="btn-success" text="🔄 Gia hạn thêm 7 ngày" />
                         </children>
                     </HBox>
                     <TableView fx:id="tblMyBorrowings" VBox.vgrow="ALWAYS">
+                        <columnResizePolicy>
+                            <TableView fx:constant="CONSTRAINED_RESIZE_POLICY" />
+                        </columnResizePolicy>
                         <columns>
-                            <TableColumn fx:id="colMyBorrowId" prefWidth="75.0" text="Mã phiếu" />
-                            <TableColumn fx:id="colMyBooks" prefWidth="320.0" text="Tên sách mượn" />
-                            <TableColumn fx:id="colMyBorrowDate" prefWidth="120.0" text="Ngày mượn" />
-                            <TableColumn fx:id="colMyDueDate" prefWidth="120.0" text="Hạn trả" />
-                            <TableColumn fx:id="colMyStatus" prefWidth="130.0" text="Trạng thái" />
-                            <TableColumn fx:id="colMyFine" prefWidth="130.0" text="Tiền phạt (VNĐ)" />
+                            <TableColumn fx:id="colMyBorrowId" maxWidth="85.0" minWidth="60.0" prefWidth="72.0" text="Mã phiếu" />
+                            <TableColumn fx:id="colMyBooks" minWidth="180.0" prefWidth="310.0" text="Tên sách mượn" />
+                            <TableColumn fx:id="colMyBorrowDate" minWidth="95.0" prefWidth="115.0" text="Ngày mượn" />
+                            <TableColumn fx:id="colMyDueDate" minWidth="95.0" prefWidth="115.0" text="Hạn trả" />
+                            <TableColumn fx:id="colMyStatus" minWidth="110.0" prefWidth="130.0" text="Trạng thái" />
+                            <TableColumn fx:id="colMyFine" minWidth="110.0" prefWidth="130.0" text="Tiền phạt (VNĐ)" />
                         </columns>
                     </TableView>
                     <HBox alignment="CENTER_LEFT" spacing="10.0" style="-fx-background-color: rgba(52, 152, 219, 0.1); -fx-padding: 10 15; -fx-background-radius: 6;">
                         <children>
-                            <Label style="-fx-font-size: 13px; -fx-text-fill: #2980b9; -fx-font-weight: bold;" text="💡 Mẹo Độc giả:" />
-                            <Label style="-fx-font-size: 12px;" text="Chọn một phiếu mượn và nhấn 'Gia hạn thêm 7 ngày' để kéo dài thời gian, hoặc nhấn 'Thanh toán QR Phạt' nếu có phí quá hạn." />
+                            <Label style="-fx-font-size: 13px; -fx-text-fill: #38bdf8; -fx-font-weight: bold;" text="💡 Hướng dẫn Độc giả:" />
+                            <Label style="-fx-font-size: 12px;" text="1) Vào 'Kho Sách &amp; E-Book' để chọn sách và bấm '📚 Mượn Sách Này' (hoặc '📌 Đặt Trước').  2) Tại đây chọn phiếu để Gia hạn, Tải E-Book hoặc Trả sách.  3) Với phiếu quá hạn (tiền phạt &gt; 0), chọn phiếu đó rồi bấm '💳 Thanh toán QR Phạt' để quét QR." wrapText="true" />
                         </children>
                     </HBox>
                 </children>

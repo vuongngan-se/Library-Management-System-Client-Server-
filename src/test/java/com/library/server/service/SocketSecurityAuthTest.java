@@ -365,4 +365,110 @@ public class SocketSecurityAuthTest {
             assertEquals("ERROR", NetworkUtils.readJson(dis, Response.class).getStatus());
         }
     }
+
+    @Test
+    @DisplayName("6. USER Self-Service Flow: Borrow, Reserve, Return & Overdue Sample QR Payment Over TCP")
+    void testUserSelfServiceBorrowReserveReturnAndQrPaymentOverTcp() throws Exception {
+        String uname = "self_reader_" + System.currentTimeMillis();
+        Map<String, String> reg = new HashMap<>();
+        reg.put("username", uname);
+        reg.put("password", "reader123");
+        reg.put("fullName", "Độc Giả Tự Mượn " + System.currentTimeMillis());
+
+        try (Socket sock = new Socket("127.0.0.1", port);
+             DataInputStream dis = new DataInputStream(sock.getInputStream());
+             DataOutputStream dos = new DataOutputStream(sock.getOutputStream())) {
+
+            NetworkUtils.sendJson(dos, new Request("REGISTER", reg));
+            assertEquals("SUCCESS", NetworkUtils.readJson(dis, Response.class).getStatus());
+
+            Map<String, String> creds = new HashMap<>();
+            creds.put("username", uname);
+            creds.put("password", "reader123");
+            NetworkUtils.sendJson(dos, new Request("LOGIN", creds));
+            Response loginResp = NetworkUtils.readJson(dis, Response.class);
+            assertEquals("SUCCESS", loginResp.getStatus());
+            User user = NetworkUtils.getMapper().convertValue(loginResp.getData(), User.class);
+            String userToken = user.getSessionToken();
+
+            // 1. Mở 'Sách Của Tôi' -> nhận sẵn 1 phiếu BORROWED + 1 phiếu mẫu OVERDUE (15.000 VNĐ)
+            Map<String, Object> myReq = new HashMap<>();
+            myReq.put("userId", user.getUserId());
+            myReq.put("username", uname);
+            myReq.put("fullName", user.getFullName());
+            NetworkUtils.sendJson(dos, new Request("GET_MY_BORROWINGS", myReq, userToken));
+            Response myResp = NetworkUtils.readJson(dis, Response.class);
+            assertEquals("SUCCESS", myResp.getStatus());
+
+            List<?> rows = (List<?>) myResp.getData();
+            assertEquals(2, rows.size(), "Độc giả mới phải có sẵn 1 phiếu BORROWED + 1 phiếu mẫu OVERDUE để thử QR");
+            Map<?, ?> first = NetworkUtils.getMapper().convertValue(rows.get(0), Map.class);
+            Map<?, ?> second = NetworkUtils.getMapper().convertValue(rows.get(1), Map.class);
+            assertEquals("BORROWED", first.get("status"));
+            assertEquals("OVERDUE", second.get("status"));
+            int overdueId = Integer.parseInt(second.get("borrowingId").toString());
+
+            // 2. Tạo mã QR thanh toán phạt cho phiếu quá hạn mẫu từ USER
+            Map<String, Object> qrReq = new HashMap<>();
+            qrReq.put("borrowingId", overdueId);
+            NetworkUtils.sendJson(dos, new Request("CREATE_QR_PAYMENT", qrReq, userToken));
+            Response qrResp = NetworkUtils.readJson(dis, Response.class);
+            assertEquals("SUCCESS", qrResp.getStatus(), "USER phải tạo được mã QR thanh toán cho phiếu quá hạn");
+            int fineId = Integer.parseInt(((Map<?, ?>) qrResp.getData()).get("fineId").toString());
+            assertTrue(InMemoryStore.payFine(fineId));
+
+            // Trả phiếu quá hạn đã đóng phạt -> không được phát sinh phạt trùng lặp
+            Map<String, Object> retOverdue = new HashMap<>();
+            retOverdue.put("borrowingId", overdueId);
+            NetworkUtils.sendJson(dos, new Request("SELF_RETURN_BORROWING", retOverdue, userToken));
+            Response retOverdueResp = NetworkUtils.readJson(dis, Response.class);
+            assertEquals("SUCCESS", retOverdueResp.getStatus());
+            assertFalse(retOverdueResp.getMessage().contains("chưa thanh toán"), "Phiếu đã nộp phạt QR không được tính phạt lại");
+
+            // 3. Tự mượn sách #105 từ Kho Sách (trừ tồn kho)
+            int beforeAvail = InMemoryStore.getAllBooks().stream()
+                    .filter(b -> b.getBookId() == 105).findFirst().orElseThrow().getAvailableQuantity();
+            Map<String, Object> borrowReq = new HashMap<>();
+            borrowReq.put("bookId", 105);
+            borrowReq.put("days", 7);
+            NetworkUtils.sendJson(dos, new Request("SELF_BORROW_BOOK", borrowReq, userToken));
+            Response borrowResp = NetworkUtils.readJson(dis, Response.class);
+            assertEquals("SUCCESS", borrowResp.getStatus());
+            int createdBorrowingId = Integer.parseInt(((Map<?, ?>) borrowResp.getData()).get("borrowingId").toString());
+
+            int afterBorrowAvail = InMemoryStore.getAllBooks().stream()
+                    .filter(b -> b.getBookId() == 105).findFirst().orElseThrow().getAvailableQuantity();
+            assertEquals(beforeAvail - 1, afterBorrowAvail);
+
+            // 4. Tự đặt trước sách #106 -> thành công
+            Map<String, Object> resReq = new HashMap<>();
+            resReq.put("bookId", 106);
+            resReq.put("notes", "Test đặt trước tự động");
+            NetworkUtils.sendJson(dos, new Request("SELF_RESERVE_BOOK", resReq, userToken));
+            assertEquals("SUCCESS", NetworkUtils.readJson(dis, Response.class).getStatus());
+
+            // 5. Không được trả phiếu mượn của người khác -> 403 Forbidden
+            int otherBorrowingId = InMemoryStore.getAllBorrowings().stream()
+                    .filter(b -> b.getUserId() != user.getUserId()
+                            && (b.getReaderName() == null || !b.getReaderName().equalsIgnoreCase(user.getFullName())))
+                    .findFirst()
+                    .map(com.library.common.model.Borrowing::getBorrowingId)
+                    .orElse(501);
+            Map<String, Object> hijackRet = new HashMap<>();
+            hijackRet.put("borrowingId", otherBorrowingId);
+            NetworkUtils.sendJson(dos, new Request("SELF_RETURN_BORROWING", hijackRet, userToken));
+            Response hijackResp = NetworkUtils.readJson(dis, Response.class);
+            assertEquals("ERROR", hijackResp.getStatus());
+            assertTrue(hijackResp.getMessage().contains("403"), "Phải từ chối 403 nhưng nhận được: " + hijackResp.getMessage());
+
+            // 6. Tự trả cuốn #105 vừa mượn -> khôi phục lại số lượng tồn kho
+            Map<String, Object> retMine = new HashMap<>();
+            retMine.put("borrowingId", createdBorrowingId);
+            NetworkUtils.sendJson(dos, new Request("SELF_RETURN_BORROWING", retMine, userToken));
+            assertEquals("SUCCESS", NetworkUtils.readJson(dis, Response.class).getStatus());
+            int afterReturnAvail = InMemoryStore.getAllBooks().stream()
+                    .filter(b -> b.getBookId() == 105).findFirst().orElseThrow().getAvailableQuantity();
+            assertEquals(beforeAvail, afterReturnAvail);
+        }
+    }
 }

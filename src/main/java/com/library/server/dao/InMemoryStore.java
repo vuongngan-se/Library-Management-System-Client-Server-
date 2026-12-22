@@ -16,6 +16,7 @@ public class InMemoryStore {
     private static final Map<Integer, Borrowing> borrowings = new ConcurrentHashMap<>();
     private static final Set<Integer> fallbackBorrowingIds = ConcurrentHashMap.newKeySet();
     private static final Map<Integer, Fine> fines = new ConcurrentHashMap<>();
+    private static final Set<Integer> fallbackFineIds = ConcurrentHashMap.newKeySet();
     private static final Map<Integer, Reservation> reservations = new ConcurrentHashMap<>();
 
     private static final AtomicInteger userIdSeq = new AtomicInteger(100);
@@ -764,6 +765,35 @@ public class InMemoryStore {
                         list.add(bo);
                     }
                     if (!list.isEmpty()) {
+                        // Tải kèm chi tiết sách mượn để UI hiển thị tên sách & cho phép tải E-Book ở chế độ MySQL
+                        Map<Integer, List<BorrowingDetail>> detailsByBorrowing = new HashMap<>();
+                        String detSql = "SELECT bd.*, bk.title AS book_title FROM borrowing_details bd " +
+                                "LEFT JOIN books bk ON bd.book_id = bk.book_id";
+                        try (PreparedStatement dps = conn.prepareStatement(detSql);
+                             ResultSet drs = dps.executeQuery()) {
+                            while (drs.next()) {
+                                BorrowingDetail bd = new BorrowingDetail();
+                                bd.setDetailId(drs.getInt("detail_id"));
+                                bd.setBorrowingId(drs.getInt("borrowing_id"));
+                                bd.setBookId(drs.getInt("book_id"));
+                                bd.setBookTitle(drs.getString("book_title"));
+                                bd.setQuantity(drs.getInt("quantity"));
+                                bd.setReturnedQuantity(drs.getInt("returned_quantity"));
+                                bd.setStatus(drs.getString("status"));
+                                detailsByBorrowing.computeIfAbsent(bd.getBorrowingId(), k -> new ArrayList<>()).add(bd);
+                            }
+                        } catch (Exception ignored) {}
+                        for (Borrowing item : list) {
+                            List<BorrowingDetail> dets = detailsByBorrowing.get(item.getBorrowingId());
+                            if (dets != null && !dets.isEmpty()) {
+                                item.setDetails(dets);
+                            } else {
+                                Borrowing cached = borrowings.get(item.getBorrowingId());
+                                if (cached != null && cached.getDetails() != null) {
+                                    item.setDetails(cached.getDetails());
+                                }
+                            }
+                        }
                         if (!fallbackBorrowingIds.isEmpty()) {
                             Set<Integer> sqlIds = new HashSet<>();
                             for (Borrowing item : list) {
@@ -966,6 +996,16 @@ public class InMemoryStore {
                         list.add(f);
                     }
                     if (!list.isEmpty()) {
+                        if (!fallbackFineIds.isEmpty()) {
+                            Set<Integer> sqlFineIds = new HashSet<>();
+                            for (Fine item : list) sqlFineIds.add(item.getFineId());
+                            for (Integer fbId : fallbackFineIds) {
+                                Fine memF = fines.get(fbId);
+                                if (memF != null && !sqlFineIds.contains(fbId)) {
+                                    list.add(0, memF);
+                                }
+                            }
+                        }
                         return list;
                     }
                 }
@@ -977,6 +1017,9 @@ public class InMemoryStore {
     }
 
     public static Fine findFineById(int fineId) {
+        if (fallbackFineIds.contains(fineId)) {
+            return fines.get(fineId);
+        }
         if (!DatabaseConfig.isInMemoryMode()) {
             try (Connection conn = DatabaseConfig.getConnection()) {
                 if (conn != null) {
@@ -1009,16 +1052,32 @@ public class InMemoryStore {
         return fines.get(fineId);
     }
 
-    public static Fine findOrCreateUnpaidFineByBorrowingId(int borrowingId) {
+    public static boolean hasPaidFineForBorrowing(int borrowingId) {
         for (Fine f : getAllFines()) {
-            if (f.getBorrowingId() == borrowingId && !"PAID".equalsIgnoreCase(f.getStatus())) {
-                return f;
+            if (f.getBorrowingId() == borrowingId && "PAID".equalsIgnoreCase(f.getStatus())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static Fine findOrCreateUnpaidFineByBorrowingId(int borrowingId) {
+        boolean alreadyPaid = false;
+        for (Fine f : getAllFines()) {
+            if (f.getBorrowingId() == borrowingId) {
+                if (!"PAID".equalsIgnoreCase(f.getStatus())) {
+                    return f;
+                }
+                alreadyPaid = true;
             }
         }
         Borrowing b = findBorrowingById(borrowingId);
         if (b == null) return null;
 
         double amount = b.getFineAmount();
+        if (alreadyPaid && amount <= 0) {
+            return null;
+        }
         String reason = "Tiền phạt phiếu mượn #" + borrowingId;
         if (amount <= 0 && b.getDueDate() != null && !"RETURNED".equalsIgnoreCase(b.getStatus())) {
             try {
@@ -1056,13 +1115,18 @@ public class InMemoryStore {
                     if (aff > 0) {
                         ResultSet rs = ps.getGeneratedKeys();
                         if (rs.next()) fine.setFineId(rs.getInt(1));
+                        fines.put(fine.getFineId(), fine);
+                        return true;
                     }
                 }
             } catch (Exception e) {
                 e.printStackTrace();
             }
         }
-        if (fine.getFineId() <= 0) {
+        if (!DatabaseConfig.isInMemoryMode()) {
+            fine.setFineId(100_000 + fineIdSeq.incrementAndGet());
+            fallbackFineIds.add(fine.getFineId());
+        } else if (fine.getFineId() <= 0) {
             fine.setFineId(fineIdSeq.incrementAndGet());
         }
         if (fine.getCreatedAt() == null) {
@@ -1078,7 +1142,7 @@ public class InMemoryStore {
     }
 
     public static boolean payFine(int fineId) {
-        if (!DatabaseConfig.isInMemoryMode()) {
+        if (!DatabaseConfig.isInMemoryMode() && !fallbackFineIds.contains(fineId)) {
             try (Connection conn = DatabaseConfig.getConnection()) {
                 if (conn != null) {
                     String sql = "UPDATE fines SET status = 'PAID' WHERE fine_id = ?";

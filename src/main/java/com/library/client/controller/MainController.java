@@ -109,6 +109,7 @@ public class MainController {
     @FXML private TableColumn<Borrowing, String> colMyStatus;
     @FXML private TableColumn<Borrowing, Double> colMyFine;
     @FXML private Button btnRenewMyBorrowing;
+    @FXML private Button btnReturnMyBorrowing;
     @FXML private Button btnPayMyFineQr;
     @FXML private Button btnDownloadMyEbook;
 
@@ -164,6 +165,9 @@ public class MainController {
     @FXML private Button btnUploadCover;
     @FXML private Button btnUploadEbook;
     @FXML private Button btnDownloadEbook;
+    @FXML private VBox boxReaderSelfService;
+    @FXML private Button btnSelfBorrowBook;
+    @FXML private Button btnSelfReserveBook;
     @FXML private HBox boxBookCrudButtons;
     @FXML private Button btnAddBook;
     @FXML private Button btnUpdateBook;
@@ -373,6 +377,7 @@ public class MainController {
             if (btnUploadEbook != null) { btnUploadEbook.setVisible(false); btnUploadEbook.setManaged(false); }
             if (boxBookCrudButtons != null) { boxBookCrudButtons.setVisible(false); boxBookCrudButtons.setManaged(false); }
             if (btnQuickReserveBook != null) { btnQuickReserveBook.setVisible(false); btnQuickReserveBook.setManaged(false); }
+            if (boxReaderSelfService != null) { boxReaderSelfService.setVisible(true); boxReaderSelfService.setManaged(true); }
             if (txtBookTitle != null) txtBookTitle.setEditable(false);
             if (txtBookAuthor != null) txtBookAuthor.setEditable(false);
             if (txtBookPublisher != null) txtBookPublisher.setEditable(false);
@@ -391,6 +396,10 @@ public class MainController {
             if (btnNavMyBorrowings != null) {
                 btnNavMyBorrowings.setVisible(false);
                 btnNavMyBorrowings.setManaged(false);
+            }
+            if (boxReaderSelfService != null) {
+                boxReaderSelfService.setVisible(false);
+                boxReaderSelfService.setManaged(false);
             }
         }
 
@@ -490,6 +499,9 @@ public class MainController {
             }
             if (viewBorrow != null && viewBorrow.isVisible()) {
                 loadBorrowingsData();
+            }
+            if (viewMyBorrowings != null && viewMyBorrowings.isVisible()) {
+                loadMyBorrowingsData();
             }
             showLiveToast(text);
         } else if ("SYNC_FINES".equals(type)) {
@@ -684,7 +696,45 @@ public class MainController {
             colMyBorrowDate.setCellValueFactory(new PropertyValueFactory<>("borrowDate"));
             colMyDueDate.setCellValueFactory(new PropertyValueFactory<>("dueDate"));
             colMyStatus.setCellValueFactory(new PropertyValueFactory<>("status"));
+            colMyStatus.setCellFactory(col -> new TableCell<>() {
+                @Override
+                protected void updateItem(String st, boolean empty) {
+                    super.updateItem(st, empty);
+                    if (empty || st == null) {
+                        setText(null);
+                        setStyle("");
+                    } else if ("OVERDUE".equalsIgnoreCase(st)) {
+                        setText("⏰ Quá hạn");
+                        setStyle("-fx-text-fill: #ef4444; -fx-font-weight: bold;");
+                    } else if ("BORROWED".equalsIgnoreCase(st)) {
+                        setText("📖 Đang mượn");
+                        setStyle("-fx-text-fill: #3b82f6; -fx-font-weight: bold;");
+                    } else if ("RETURNED".equalsIgnoreCase(st)) {
+                        setText("✅ Đã trả");
+                        setStyle("-fx-text-fill: #10b981; -fx-font-weight: bold;");
+                    } else {
+                        setText(st);
+                        setStyle("");
+                    }
+                }
+            });
             colMyFine.setCellValueFactory(new PropertyValueFactory<>("fineAmount"));
+            colMyFine.setCellFactory(col -> new TableCell<>() {
+                @Override
+                protected void updateItem(Double val, boolean empty) {
+                    super.updateItem(val, empty);
+                    if (empty || val == null) {
+                        setText(null);
+                        setStyle("");
+                    } else if (val > 0) {
+                        setText(String.format("%,.0f VNĐ", val).replace(',', '.'));
+                        setStyle("-fx-text-fill: #ef4444; -fx-font-weight: bold;");
+                    } else {
+                        setText("0 VNĐ");
+                        setStyle("-fx-text-fill: #10b981;");
+                    }
+                }
+            });
             colMyBooks.setCellValueFactory(cellData -> {
                 Borrowing b = cellData.getValue();
                 if (b != null && b.getDetails() != null && !b.getDetails().isEmpty()) {
@@ -1010,13 +1060,88 @@ public class MainController {
     }
 
     @FXML
-    public void handlePayMyBorrowingFineQr() {
+    public void handleReturnMyBorrowing() {
         if (tblMyBorrowings == null) return;
         Borrowing selected = tblMyBorrowings.getSelectionModel().getSelectedItem();
         if (selected == null) {
-            showAlert("Thông báo", "Vui lòng chọn một phiếu mượn có tiền phạt để thanh toán qua mã QR!");
+            showAlert("Thông báo", "Vui lòng chọn một phiếu mượn đang giữ để trả sách!");
             return;
         }
+        if ("RETURNED".equalsIgnoreCase(selected.getStatus())) {
+            showAlert("Thông báo", "Phiếu mượn #" + selected.getBorrowingId() + " đã được trả trước đó.");
+            return;
+        }
+
+        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
+        confirm.setTitle("Xác nhận trả sách");
+        confirm.setHeaderText("↩ Trả sách cho Phiếu mượn #" + selected.getBorrowingId() + "?");
+        confirm.setContentText("Hạn trả: " + selected.getDueDate() +
+                (selected.getFineAmount() > 0
+                        ? String.format("\nLưu ý: Phiếu này đang có tiền phạt %,.0f VNĐ (có thể thanh toán QR sau khi trả).", selected.getFineAmount()).replace(',', '.')
+                        : "\nSách sẽ được hoàn lại kho ngay lập tức."));
+        Optional<ButtonType> res = confirm.showAndWait();
+        if (res.isEmpty() || res.get() != ButtonType.OK) return;
+
+        try {
+            Map<String, Object> reqData = new HashMap<>();
+            reqData.put("borrowingId", selected.getBorrowingId());
+            Response resp = socketClient.sendRequest(new Request("SELF_RETURN_BORROWING", reqData));
+            if ("SUCCESS".equals(resp.getStatus())) {
+                showLiveToast("✅ " + resp.getMessage());
+                loadMyBorrowingsData();
+                if (viewBooks != null && viewBooks.isVisible()) loadBooksData();
+
+                if (resp.getMessage() != null && resp.getMessage().contains("chưa thanh toán")) {
+                    Alert payOffer = new Alert(Alert.AlertType.CONFIRMATION);
+                    payOffer.setTitle("Trả sách thành công");
+                    payOffer.setHeaderText("Phiếu #" + selected.getBorrowingId() + " có tiền phạt trễ hạn");
+                    payOffer.setContentText(resp.getMessage() + "\n\nBạn có muốn mở mã QR thanh toán ngay bây giờ không?");
+                    Optional<ButtonType> choice = payOffer.showAndWait();
+                    if (choice.isPresent() && choice.get() == ButtonType.OK) {
+                        Map<String, Object> qrReq = new HashMap<>();
+                        qrReq.put("borrowingId", selected.getBorrowingId());
+                        requestAndOpenQrPayment(qrReq);
+                    }
+                } else {
+                    showAlert("Trả sách thành công", resp.getMessage());
+                }
+            } else {
+                showAlert("Không thể trả sách", resp.getMessage());
+            }
+        } catch (IOException e) {
+            showAlert("Lỗi kết nối Socket", e.getMessage());
+        }
+    }
+
+    @FXML
+    public void handlePayMyBorrowingFineQr() {
+        if (tblMyBorrowings == null) return;
+        Borrowing selected = tblMyBorrowings.getSelectionModel().getSelectedItem();
+
+        if (selected == null || (selected.getFineAmount() <= 0 && !"OVERDUE".equalsIgnoreCase(selected.getStatus()))) {
+            // Tự động tìm phiếu đang có tiền phạt / quá hạn trong danh sách của Độc giả
+            Borrowing overdueItem = tblMyBorrowings.getItems().stream()
+                    .filter(b -> b.getFineAmount() > 0 || "OVERDUE".equalsIgnoreCase(b.getStatus()))
+                    .findFirst().orElse(null);
+
+            if (overdueItem == null) {
+                showAlert("Chưa có khoản phạt cần thanh toán",
+                        "Tất cả các phiếu mượn của bạn hiện có tiền phạt = 0 VNĐ.\n" +
+                                "(Thư viện cho mượn sách miễn phí, chỉ thu phí 5.000 VNĐ/ngày khi trả sách quá hạn hoặc ở các phiếu quá hạn.)");
+                return;
+            }
+            if (selected != null) {
+                Alert ask = new Alert(Alert.AlertType.CONFIRMATION);
+                ask.setTitle("Chọn phiếu có tiền phạt");
+                ask.setHeaderText("Phiếu #" + selected.getBorrowingId() + " bạn đang chọn có tiền phạt = 0 VNĐ.");
+                ask.setContentText("Hệ thống tìm thấy Phiếu #" + overdueItem.getBorrowingId() + " đang quá hạn / có tiền phạt. Bạn muốn mở mã QR thanh toán cho Phiếu #" + overdueItem.getBorrowingId() + " không?");
+                Optional<ButtonType> r = ask.showAndWait();
+                if (r.isEmpty() || r.get() != ButtonType.OK) return;
+            }
+            selected = overdueItem;
+            tblMyBorrowings.getSelectionModel().select(selected);
+        }
+
         Map<String, Object> reqData = new HashMap<>();
         reqData.put("borrowingId", selected.getBorrowingId());
         requestAndOpenQrPayment(reqData);
@@ -2377,6 +2502,116 @@ public class MainController {
         content.getChildren().addAll(lblInfo, lblTip);
         dialog.getDialogPane().setContent(content);
         dialog.showAndWait();
+    }
+
+    @FXML
+    public void handleSelfBorrowBook() {
+        Book book = selectedBook != null ? selectedBook : tblBooks.getSelectionModel().getSelectedItem();
+        if (book == null) {
+            showAlert("Thông báo", "Vui lòng chọn một cuốn sách trong bảng trước khi bấm Mượn sách!");
+            return;
+        }
+        if (book.getAvailableQuantity() <= 0) {
+            Alert emptyConfirm = new Alert(Alert.AlertType.CONFIRMATION);
+            emptyConfirm.setTitle("Sách tạm hết bản cứng");
+            emptyConfirm.setHeaderText("Cuốn '" + book.getTitle() + "' hiện còn 0 bản khả dụng.");
+            emptyConfirm.setContentText("Bạn có muốn Đặt trước sách này để được ưu tiên khi có người trả về kho không?");
+            Optional<ButtonType> res = emptyConfirm.showAndWait();
+            if (res.isPresent() && res.get() == ButtonType.OK) {
+                handleSelfReserveBook();
+            }
+            return;
+        }
+
+        Dialog<Integer> dlg = new Dialog<>();
+        dlg.setTitle("Đăng Ký Mượn Sách");
+        dlg.setHeaderText("📚 Xác nhận mượn sách: " + book.getTitle());
+        ButtonType borrowBtn = new ButtonType("✅ Xác nhận Mượn", ButtonBar.ButtonData.OK_DONE);
+        dlg.getDialogPane().getButtonTypes().addAll(borrowBtn, ButtonType.CANCEL);
+
+        VBox content = new VBox(10);
+        content.setPadding(new Insets(12));
+        content.setPrefWidth(390);
+
+        Label lblAuthor = new Label("✍ Tác giả: " + book.getAuthor() + "   •   Còn lại: " + book.getAvailableQuantity() + " cuốn");
+        lblAuthor.setWrapText(true);
+
+        ComboBox<String> cbDays = new ComboBox<>(FXCollections.observableArrayList(
+                "7 ngày (1 tuần)", "14 ngày (2 tuần - Mặc định)", "30 ngày (1 tháng)"
+        ));
+        cbDays.getSelectionModel().select(1);
+        cbDays.setMaxWidth(Double.MAX_VALUE);
+
+        Label lblNote = new Label("💡 Mượn sách miễn phí! Quá hạn sẽ tính phí 5.000 VNĐ/ngày (có thể gia hạn online tại 'Sách Của Tôi').");
+        lblNote.setWrapText(true);
+        lblNote.setStyle("-fx-font-size: 11.5px; -fx-text-fill: #64748b;");
+
+        content.getChildren().addAll(lblAuthor, new Label("Thời hạn mượn:"), cbDays, lblNote);
+        dlg.getDialogPane().setContent(content);
+        dlg.setResultConverter(btn -> {
+            if (btn == borrowBtn) {
+                int idx = cbDays.getSelectionModel().getSelectedIndex();
+                return idx == 0 ? 7 : (idx == 2 ? 30 : 14);
+            }
+            return null;
+        });
+
+        Optional<Integer> daysOpt = dlg.showAndWait();
+        if (daysOpt.isEmpty()) return;
+
+        try {
+            Map<String, Object> req = new HashMap<>();
+            req.put("bookId", book.getBookId());
+            req.put("days", daysOpt.get());
+            Response resp = socketClient.sendRequest(new Request("SELF_BORROW_BOOK", req));
+            if ("SUCCESS".equals(resp.getStatus())) {
+                loadBooksData();
+                showLiveToast("📚 " + resp.getMessage());
+
+                Alert okDlg = new Alert(Alert.AlertType.CONFIRMATION);
+                okDlg.setTitle("Mượn sách thành công");
+                okDlg.setHeaderText(resp.getMessage());
+                okDlg.setContentText("Bạn có muốn chuyển ngay sang tab '📚 Sách Của Tôi' để xem phiếu mượn vừa tạo không?");
+                Optional<ButtonType> go = okDlg.showAndWait();
+                if (go.isPresent() && go.get() == ButtonType.OK) {
+                    showMyBorrowings();
+                }
+            } else {
+                showAlert("Không thể mượn sách", resp.getMessage());
+            }
+        } catch (IOException e) {
+            showAlert("Lỗi kết nối Socket", e.getMessage());
+        }
+    }
+
+    @FXML
+    public void handleSelfReserveBook() {
+        Book book = selectedBook != null ? selectedBook : tblBooks.getSelectionModel().getSelectedItem();
+        if (book == null) {
+            showAlert("Thông báo", "Vui lòng chọn một cuốn sách trong bảng trước khi đặt trước!");
+            return;
+        }
+        TextInputDialog noteDlg = new TextInputDialog("Hẹn tới thư viện nhận sách sớm");
+        noteDlg.setTitle("Đặt Trước Sách");
+        noteDlg.setHeaderText("📌 Đặt trước cuốn: " + book.getTitle() + " (Mã #" + book.getBookId() + ")");
+        noteDlg.setContentText("Ghi chú cho thủ thư:");
+        Optional<String> noteOpt = noteDlg.showAndWait();
+        if (noteOpt.isEmpty()) return;
+
+        try {
+            Map<String, Object> req = new HashMap<>();
+            req.put("bookId", book.getBookId());
+            req.put("notes", noteOpt.get().trim());
+            Response resp = socketClient.sendRequest(new Request("SELF_RESERVE_BOOK", req));
+            if ("SUCCESS".equals(resp.getStatus())) {
+                showLiveToast("📌 Đã đặt trước '" + book.getTitle() + "' thành công!");
+                showAlert("Đặt trước thành công", "Bạn đã đặt giữ chỗ thành công cho cuốn '" + book.getTitle() + "'.\nKhi có sách về kho, hệ thống sẽ gửi thông báo ưu tiên ngay cho bạn!");
+            } else {
+                showAlert("Không thể đặt trước", resp.getMessage());
+            }
+        } catch (IOException e) {
+            showAlert("Lỗi kết nối Socket", e.getMessage());
+        }
     }
 
     @FXML

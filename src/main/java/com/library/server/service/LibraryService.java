@@ -22,7 +22,6 @@ import java.util.stream.Collectors;
 public class LibraryService {
     private static final ObjectMapper mapper = NetworkUtils.getMapper();
     private static final Map<Integer, Borrowing> borrowingsStore = new ConcurrentHashMap<>();
-    private static final AtomicInteger borrowingSeq = new AtomicInteger(500);
 
     public Response handleRequest(Request request) {
         if (request == null || request.getAction() == null) {
@@ -74,7 +73,13 @@ public class LibraryService {
                 case "GET_BORROWINGS":
                     return Response.success("Lấy lịch sử mượn trả thành công", InMemoryStore.getAllBorrowings());
                 case "GET_MY_BORROWINGS":
-                    return handleGetMyBorrowings(data);
+                    return handleGetMyBorrowings(request);
+                case "SELF_BORROW_BOOK":
+                    return handleSelfBorrowBook(request);
+                case "SELF_RETURN_BORROWING":
+                    return handleSelfReturnBorrowing(request);
+                case "SELF_RESERVE_BOOK":
+                    return handleSelfReserveBook(request);
                 case "GET_FINES":
                     return Response.success("Lấy danh sách phiếu phạt thành công", InMemoryStore.getAllFines());
                 case "PAY_FINE":
@@ -444,19 +449,60 @@ public class LibraryService {
         return Response.error("Thất bại khi lưu độc giả.");
     }
 
-    private Response handleGetMyBorrowings(Object data) {
-        if (data == null) {
+    private Reader ensureReaderForUser(User actor, String fallbackFullName, String fallbackUsername) {
+        String displayName = (actor != null && actor.getFullName() != null && !actor.getFullName().trim().isEmpty())
+                ? actor.getFullName().trim() : fallbackFullName;
+        String uname = (actor != null && actor.getUsername() != null && !actor.getUsername().trim().isEmpty())
+                ? actor.getUsername().trim() : fallbackUsername;
+
+        if (displayName != null && !displayName.isEmpty()) {
+            for (Reader r : InMemoryStore.getAllReaders()) {
+                if (r.getFullName() != null && r.getFullName().equalsIgnoreCase(displayName)) {
+                    return r;
+                }
+            }
+            Reader created = new Reader(0, displayName, "",
+                    uname != null && !uname.isEmpty() ? uname + "@smartlib.local" : "", "", "ACTIVE");
+            InMemoryStore.saveReader(created);
+            return created;
+        }
+        return null;
+    }
+
+    private User resolveRequestActor(Request request, Map<?, ?> fallbackMap) {
+        if (request != null && request.getToken() != null && !request.getToken().trim().isEmpty()) {
+            SecurityAuthService.TokenClaims claims = SecurityAuthService.verifyToken(request.getToken(), "SESSION");
+            if (claims != null && claims.username != null) {
+                User dbUser = InMemoryStore.findUserByUsername(claims.username);
+                if (dbUser != null) return dbUser;
+            }
+        }
+        if (fallbackMap != null && fallbackMap.get("username") != null) {
+            User dbUser = InMemoryStore.findUserByUsername(fallbackMap.get("username").toString().trim());
+            if (dbUser != null) return dbUser;
+        }
+        return null;
+    }
+
+    private Response handleGetMyBorrowings(Request request) {
+        Object data = request != null ? request.getData() : null;
+        Map<?, ?> map = (data instanceof Map) ? mapper.convertValue(data, Map.class) : Collections.emptyMap();
+        User actor = resolveRequestActor(request, map);
+
+        String username = actor != null && actor.getUsername() != null ? actor.getUsername()
+                : (map.get("username") != null ? map.get("username").toString().trim() : "");
+        String fullName = actor != null && actor.getFullName() != null ? actor.getFullName()
+                : (map.get("fullName") != null ? map.get("fullName").toString().trim() : "");
+        int userId = actor != null && actor.getUserId() > 0 ? actor.getUserId() : 0;
+        if (userId <= 0 && map.get("userId") != null) {
+            try { userId = Integer.parseInt(map.get("userId").toString()); } catch (Exception ignored) {}
+        }
+        if (username.isEmpty() && fullName.isEmpty() && userId <= 0) {
             return Response.error("Dữ liệu yêu cầu không hợp lệ.");
         }
-        Map<?, ?> map = mapper.convertValue(data, Map.class);
-        String username = map.get("username") != null ? map.get("username").toString().trim() : "";
-        String fullName = map.get("fullName") != null ? map.get("fullName").toString().trim() : "";
-        int userId = 0;
-        if (map.get("userId") != null) {
-            try {
-                userId = Integer.parseInt(map.get("userId").toString());
-            } catch (Exception ignored) {}
-        }
+
+        Reader reader = ensureReaderForUser(actor, fullName, username);
+        int resolvedReaderId = reader != null ? reader.getReaderId() : (userId > 0 ? userId : 999);
 
         List<Borrowing> allBorrowings = InMemoryStore.getAllBorrowings();
         List<Borrowing> myBorrowings = new ArrayList<>();
@@ -467,7 +513,7 @@ public class LibraryService {
                 match = true;
             } else if (b.getUserId() == userId && userId > 0) {
                 match = true;
-            } else if (b.getReaderId() == userId && userId > 0) {
+            } else if (b.getReaderId() == resolvedReaderId && resolvedReaderId > 0) {
                 match = true;
             }
             if (match) {
@@ -475,37 +521,229 @@ public class LibraryService {
             }
         }
 
-        // Nếu độc giả mới tạo tài khoản chưa có phiếu mượn nào, khởi tạo 1 phiếu mượn mẫu để trải nghiệm gia hạn online ngay
+        // Nếu độc giả mới tạo tài khoản chưa có phiếu mượn nào: tạo 1 phiếu đang mượn + 1 phiếu quá hạn mẫu để trải nghiệm ngay Gia hạn, Trả sách & Thanh toán QR
         if (myBorrowings.isEmpty() && !fullName.isEmpty()) {
-            Borrowing sample = new Borrowing();
-            int newId = borrowingSeq.incrementAndGet();
-            sample.setBorrowingId(newId);
-            sample.setReaderId(userId > 0 ? userId : 999);
-            sample.setReaderName(fullName);
-            sample.setUserId(userId);
-            sample.setUserName(username);
-            sample.setBorrowDate(LocalDate.now().minusDays(3).toString());
-            sample.setDueDate(LocalDate.now().plusDays(11).toString());
-            sample.setStatus("BORROWED");
-            sample.setFineAmount(0.0);
-
             List<Book> books = InMemoryStore.getAllBooks();
-            Book sampleBook = books.isEmpty() ? null : books.get(0);
-            BorrowingDetail detail = new BorrowingDetail();
-            detail.setBorrowingId(newId);
-            detail.setBookId(sampleBook != null ? sampleBook.getBookId() : 101);
-            detail.setBookTitle(sampleBook != null ? sampleBook.getTitle() : "Lập trình Java Socket & Mạng máy tính");
-            detail.setQuantity(1);
-            detail.setStatus("BORROWED");
-            sample.setDetails(Collections.singletonList(detail));
+            Book firstBook = books.isEmpty() ? null : books.get(0);
+            Book secondBook = books.size() > 1 ? books.get(1) : firstBook;
 
-            InMemoryStore.saveBorrowing(sample);
-            detail.setBorrowingId(sample.getBorrowingId());
-            borrowingsStore.put(sample.getBorrowingId(), sample);
-            myBorrowings.add(sample);
+            // Phiếu mẫu 2: Quá hạn 3 ngày (15.000 VNĐ) để thử ngay Thanh toán QR Phạt bên USER
+            Borrowing overdueSample = new Borrowing();
+            overdueSample.setReaderId(resolvedReaderId);
+            overdueSample.setReaderName(fullName);
+            overdueSample.setUserId(userId);
+            overdueSample.setUserName(username);
+            overdueSample.setBorrowDate(LocalDate.now().minusDays(17).toString());
+            overdueSample.setDueDate(LocalDate.now().minusDays(3).toString());
+            overdueSample.setStatus("OVERDUE");
+            overdueSample.setFineAmount(15000.0);
+
+            BorrowingDetail det2 = new BorrowingDetail();
+            det2.setBookId(secondBook != null ? secondBook.getBookId() : 102);
+            det2.setBookTitle(secondBook != null ? secondBook.getTitle() : "Cơ sở dữ liệu MySQL nâng cao");
+            det2.setQuantity(1);
+            det2.setStatus("OVERDUE");
+            overdueSample.setDetails(Collections.singletonList(det2));
+
+            InMemoryStore.saveBorrowing(overdueSample);
+            det2.setBorrowingId(overdueSample.getBorrowingId());
+            borrowingsStore.put(overdueSample.getBorrowingId(), overdueSample);
+            Fine sampleFine = new Fine(0, overdueSample.getBorrowingId(), 15000.0, "UNPAID",
+                    "Trễ hạn mẫu 3 ngày (Phiếu #" + overdueSample.getBorrowingId() + ")", LocalDate.now().toString());
+            InMemoryStore.saveFine(sampleFine);
+            myBorrowings.add(overdueSample);
+
+            // Phiếu mẫu 1: Đang mượn (hạn +11 ngày, 0 VNĐ) để thử Gia hạn +7 ngày & Tải E-Book
+            Borrowing activeSample = new Borrowing();
+            activeSample.setReaderId(resolvedReaderId);
+            activeSample.setReaderName(fullName);
+            activeSample.setUserId(userId);
+            activeSample.setUserName(username);
+            activeSample.setBorrowDate(LocalDate.now().minusDays(3).toString());
+            activeSample.setDueDate(LocalDate.now().plusDays(11).toString());
+            activeSample.setStatus("BORROWED");
+            activeSample.setFineAmount(0.0);
+
+            BorrowingDetail det1 = new BorrowingDetail();
+            det1.setBookId(firstBook != null ? firstBook.getBookId() : 101);
+            det1.setBookTitle(firstBook != null ? firstBook.getTitle() : "Lập trình Java Socket & Mạng máy tính");
+            det1.setQuantity(1);
+            det1.setStatus("BORROWED");
+            activeSample.setDetails(Collections.singletonList(det1));
+
+            InMemoryStore.saveBorrowing(activeSample);
+            det1.setBorrowingId(activeSample.getBorrowingId());
+            borrowingsStore.put(activeSample.getBorrowingId(), activeSample);
+            myBorrowings.add(activeSample);
         }
 
+        // Sắp xếp nhất quán: BORROWED -> OVERDUE -> RETURNED, mới nhất lên đầu
+        myBorrowings.sort((a, b) -> {
+            int pA = "BORROWED".equalsIgnoreCase(a.getStatus()) ? 0 : ("OVERDUE".equalsIgnoreCase(a.getStatus()) ? 1 : 2);
+            int pB = "BORROWED".equalsIgnoreCase(b.getStatus()) ? 0 : ("OVERDUE".equalsIgnoreCase(b.getStatus()) ? 1 : 2);
+            if (pA != pB) return Integer.compare(pA, pB);
+            return Integer.compare(b.getBorrowingId(), a.getBorrowingId());
+        });
+
         return Response.success("Lấy danh sách phiếu mượn của độc giả thành công", myBorrowings);
+    }
+
+    private Response handleSelfBorrowBook(Request request) {
+        if (request == null || !(request.getData() instanceof Map)) {
+            return Response.error("Vui lòng chọn sách muốn mượn.");
+        }
+        Map<?, ?> map = mapper.convertValue(request.getData(), Map.class);
+        User actor = resolveRequestActor(request, map);
+        String username = actor != null ? actor.getUsername() : (map.get("username") != null ? map.get("username").toString() : "");
+        String fullName = actor != null ? actor.getFullName() : (map.get("fullName") != null ? map.get("fullName").toString() : username);
+        int userId = actor != null ? actor.getUserId() : (map.get("userId") != null ? Integer.parseInt(map.get("userId").toString()) : 0);
+
+        if (fullName == null || fullName.trim().isEmpty()) {
+            return Response.error("Không xác định được tài khoản độc giả để mượn sách.");
+        }
+
+        int bookId;
+        int days = 14;
+        try {
+            bookId = Integer.parseInt(map.get("bookId").toString());
+            if (map.get("days") != null) {
+                days = Integer.parseInt(map.get("days").toString());
+            }
+        } catch (Exception e) {
+            return Response.error("Mã sách hoặc số ngày mượn không hợp lệ.");
+        }
+        days = Math.max(1, Math.min(30, days));
+
+        Book book = InMemoryStore.getAllBooks().stream().filter(x -> x.getBookId() == bookId).findFirst().orElse(null);
+        if (book == null) {
+            return Response.error("Không tìm thấy cuốn sách #" + bookId + ".");
+        }
+        if (book.getAvailableQuantity() <= 0) {
+            return Response.error("Sách '" + book.getTitle() + "' hiện đã hết bản khả dụng. Vui lòng dùng nút '📌 Đặt trước Sách'!");
+        }
+
+        Reader reader = ensureReaderForUser(actor, fullName, username);
+        if (reader == null || !"ACTIVE".equalsIgnoreCase(reader.getCardStatus())) {
+            return Response.error("Thẻ độc giả của bạn đang bị khóa hoặc không hợp lệ.");
+        }
+
+        // Kiểm tra giới hạn số sách đang mượn & tránh mượn trùng cùng đầu sách đang giữ
+        int activeCount = 0;
+        for (Borrowing b : InMemoryStore.getAllBorrowings()) {
+            boolean isMine = (userId > 0 && b.getUserId() == userId)
+                    || b.getReaderId() == reader.getReaderId()
+                    || (b.getReaderName() != null && b.getReaderName().equalsIgnoreCase(reader.getFullName()));
+            if (!isMine || "RETURNED".equalsIgnoreCase(b.getStatus())) continue;
+            activeCount++;
+            if (b.getDetails() != null) {
+                for (BorrowingDetail d : b.getDetails()) {
+                    if (d.getBookId() == bookId) {
+                        return Response.error("Bạn đang mượn cuốn '" + book.getTitle() + "' trong mục 'Sách Của Tôi'.");
+                    }
+                }
+            }
+        }
+        if (activeCount >= 5) {
+            return Response.error("Bạn đang giữ tối đa " + activeCount + "/5 phiếu chưa trả. Vui lòng trả bớt sách trước khi mượn thêm.");
+        }
+
+        // Trừ tồn kho sách & tạo phiếu mượn
+        book.setAvailableQuantity(book.getAvailableQuantity() - 1);
+        InMemoryStore.saveBook(book);
+
+        Borrowing borrowing = new Borrowing();
+        borrowing.setReaderId(reader.getReaderId());
+        borrowing.setReaderName(reader.getFullName());
+        borrowing.setUserId(userId > 0 ? userId : 1);
+        borrowing.setUserName(username);
+        borrowing.setBorrowDate(LocalDate.now().toString());
+        borrowing.setDueDate(LocalDate.now().plusDays(days).toString());
+        borrowing.setStatus("BORROWED");
+        borrowing.setFineAmount(0.0);
+
+        BorrowingDetail detail = new BorrowingDetail();
+        detail.setBookId(bookId);
+        detail.setBookTitle(book.getTitle());
+        detail.setQuantity(1);
+        detail.setStatus("BORROWED");
+        borrowing.setDetails(Collections.singletonList(detail));
+
+        InMemoryStore.saveBorrowing(borrowing);
+        detail.setBorrowingId(borrowing.getBorrowingId());
+        borrowingsStore.put(borrowing.getBorrowingId(), borrowing);
+
+        ChatManager.broadcast(new ChatMessage("SYSTEM", "Hệ thống", "SYSTEM",
+                "Độc giả " + reader.getFullName() + " vừa tự đăng ký mượn '" + book.getTitle() + "' (" + days + " ngày).", "SYNC_BOOKS"));
+        return Response.success("Mượn sách '" + book.getTitle() + "' thành công! Hạn trả: " + borrowing.getDueDate(), borrowing);
+    }
+
+    private Response handleSelfReturnBorrowing(Request request) {
+        if (request == null || request.getData() == null) {
+            return Response.error("Thiếu mã phiếu mượn cần trả.");
+        }
+        Map<?, ?> map = (request.getData() instanceof Map)
+                ? mapper.convertValue(request.getData(), Map.class)
+                : Collections.singletonMap("borrowingId", request.getData());
+        int borrowingId;
+        try {
+            borrowingId = Integer.parseInt(map.get("borrowingId").toString());
+        } catch (Exception e) {
+            return Response.error("Mã phiếu mượn không hợp lệ.");
+        }
+
+        User actor = resolveRequestActor(request, map);
+        Borrowing b = InMemoryStore.findBorrowingById(borrowingId);
+        if (b == null) b = borrowingsStore.get(borrowingId);
+        if (b == null) {
+            return Response.error("Không tìm thấy phiếu mượn #" + borrowingId);
+        }
+
+        if (actor != null) {
+            Reader reader = ensureReaderForUser(actor, actor.getFullName(), actor.getUsername());
+            boolean isOwner = (actor.getUserId() > 0 && b.getUserId() == actor.getUserId())
+                    || (reader != null && b.getReaderId() == reader.getReaderId())
+                    || (b.getReaderName() != null && actor.getFullName() != null && b.getReaderName().equalsIgnoreCase(actor.getFullName()));
+            if (!isOwner) {
+                return Response.error("403 Forbidden: Bạn chỉ có thể trả phiếu mượn của chính mình.");
+            }
+        }
+        return processReturnBorrowing(b);
+    }
+
+    private Response handleSelfReserveBook(Request request) {
+        if (request == null || !(request.getData() instanceof Map)) {
+            return Response.error("Thiếu thông tin đặt trước sách.");
+        }
+        Map<?, ?> map = mapper.convertValue(request.getData(), Map.class);
+        User actor = resolveRequestActor(request, map);
+        String username = actor != null ? actor.getUsername() : (map.get("username") != null ? map.get("username").toString() : "");
+        String fullName = actor != null ? actor.getFullName() : (map.get("fullName") != null ? map.get("fullName").toString() : username);
+
+        int bookId;
+        try {
+            bookId = Integer.parseInt(map.get("bookId").toString());
+        } catch (Exception e) {
+            return Response.error("Mã sách đặt trước không hợp lệ.");
+        }
+
+        Reader reader = ensureReaderForUser(actor, fullName, username);
+        if (reader == null) {
+            return Response.error("Không xác định được hồ sơ độc giả.");
+        }
+
+        for (Reservation existing : InMemoryStore.getAllReservations()) {
+            if (existing.getReaderId() == reader.getReaderId()
+                    && existing.getBookId() == bookId
+                    && ("PENDING".equalsIgnoreCase(existing.getStatus()) || "NOTIFIED".equalsIgnoreCase(existing.getStatus()))) {
+                return Response.error("Bạn đã có đơn đặt trước cuốn sách này rồi (Mã đơn #" + existing.getReservationId() + ").");
+            }
+        }
+
+        Reservation r = new Reservation();
+        r.setReaderId(reader.getReaderId());
+        r.setBookId(bookId);
+        r.setNotes(map.get("notes") != null ? map.get("notes").toString() : "Độc giả tự đặt trước qua SmartLib");
+        return handleCreateReservation(r);
     }
 
     private Response handleBorrowBooks(Object data) {
@@ -541,7 +779,6 @@ public class LibraryService {
         }
 
         Borrowing borrowing = new Borrowing();
-        borrowing.setBorrowingId(borrowingSeq.incrementAndGet());
         borrowing.setReaderId(readerId);
         borrowing.setUserId(userId);
         borrowing.setBorrowDate(LocalDate.now().toString());
@@ -552,7 +789,6 @@ public class LibraryService {
         for (int bId : bookIds) {
             Book b = allBooks.stream().filter(x -> x.getBookId() == bId).findFirst().orElse(null);
             BorrowingDetail bd = new BorrowingDetail();
-            bd.setBorrowingId(borrowing.getBorrowingId());
             bd.setBookId(bId);
             bd.setBookTitle(b != null ? b.getTitle() : "Mã " + bId);
             bd.setQuantity(1);
@@ -561,6 +797,9 @@ public class LibraryService {
         }
         borrowing.setDetails(details);
         InMemoryStore.saveBorrowing(borrowing);
+        for (BorrowingDetail bd : details) {
+            bd.setBorrowingId(borrowing.getBorrowingId());
+        }
         borrowingsStore.put(borrowing.getBorrowingId(), borrowing);
 
         ChatManager.broadcast(new ChatMessage("SYSTEM", "Hệ thống", "SYSTEM", "Phiếu mượn #" + borrowing.getBorrowingId() + " vừa được tạo. Kho sách đã cập nhật tự động.", "SYNC_BOOKS"));
@@ -579,7 +818,11 @@ public class LibraryService {
         if (b == null) {
             return Response.error("Không tìm thấy mã phiếu mượn: " + borrowingId);
         }
+        return processReturnBorrowing(b);
+    }
 
+    private Response processReturnBorrowing(Borrowing b) {
+        int borrowingId = b.getBorrowingId();
         if ("RETURNED".equals(b.getStatus())) {
             return Response.error("Phiếu mượn này đã được trả trước đó.");
         }
@@ -588,27 +831,38 @@ public class LibraryService {
         b.setStatus("RETURNED");
         b.setReturnDate(now.toString());
 
-        // Check if overdue and calculate fine
-        if (b.getDueDate() != null) {
+        boolean createdOrHasFine = false;
+        // Chỉ tạo phạt nếu chưa từng thanh toán cho phiếu này và chưa có phiếu phạt UNPAID sẵn
+        if (b.getDueDate() != null && !InMemoryStore.hasPaidFineForBorrowing(borrowingId)) {
             try {
                 LocalDate dueDate = LocalDate.parse(b.getDueDate());
                 if (now.isAfter(dueDate)) {
                     long overdueDays = java.time.temporal.ChronoUnit.DAYS.between(dueDate, now);
                     if (overdueDays > 0) {
                         double fineAmount = overdueDays * 5000.0;
-                        b.setFineAmount(fineAmount);
-                        Fine fine = new Fine(
-                                0,
-                                borrowingId,
-                                fineAmount,
-                                "UNPAID",
-                                "Trễ hạn " + overdueDays + " ngày khi trả sách",
-                                now.toString()
-                        );
-                        InMemoryStore.saveFine(fine);
+                        Fine existingUnpaid = InMemoryStore.getAllFines().stream()
+                                .filter(f -> f.getBorrowingId() == borrowingId && !"PAID".equalsIgnoreCase(f.getStatus()))
+                                .findFirst().orElse(null);
+                        if (existingUnpaid != null) {
+                            b.setFineAmount(existingUnpaid.getAmount());
+                        } else {
+                            b.setFineAmount(fineAmount);
+                            Fine fine = new Fine(
+                                    0,
+                                    borrowingId,
+                                    fineAmount,
+                                    "UNPAID",
+                                    "Trễ hạn " + overdueDays + " ngày khi trả sách",
+                                    now.toString()
+                            );
+                            InMemoryStore.saveFine(fine);
+                        }
+                        createdOrHasFine = true;
                     }
                 }
             } catch (Exception ignored) {}
+        } else if (InMemoryStore.hasPaidFineForBorrowing(borrowingId)) {
+            b.setFineAmount(0.0);
         }
 
         // Restore quantity
@@ -640,8 +894,14 @@ public class LibraryService {
         borrowingsStore.put(borrowingId, b);
 
         ChatManager.broadcast(new ChatMessage("SYSTEM", "Hệ thống", "SYSTEM", "Phiếu mượn #" + borrowingId + " vừa hoàn tất trả sách. Sách đã trở lại kho.", "SYNC_BOOKS"));
+        if (createdOrHasFine) {
+            ChatManager.broadcast(new ChatMessage("SYSTEM", "Hệ thống", "SYSTEM", "Phiếu mượn #" + borrowingId + " có tiền phạt trễ hạn chưa thanh toán.", "SYNC_FINES"));
+        }
 
-        return Response.success("Xử lý trả sách thành công", b);
+        String msg = createdOrHasFine
+                ? String.format("Trả sách thành công! Lưu ý: phiếu #%d có khoản phạt %.0f VNĐ chưa thanh toán (bạn có thể bấm '💳 Thanh toán QR Phạt').", borrowingId, b.getFineAmount())
+                : "Xử lý trả sách thành công! Sách đã được trả về kho.";
+        return Response.success(msg, b);
     }
 
     private Response handleRenewBorrowing(Object data) {
