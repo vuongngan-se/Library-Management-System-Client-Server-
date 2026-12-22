@@ -524,8 +524,10 @@ public class LibraryService {
         // Nếu độc giả mới tạo tài khoản chưa có phiếu mượn nào: tạo 1 phiếu đang mượn + 1 phiếu quá hạn mẫu để trải nghiệm ngay Gia hạn, Trả sách & Thanh toán QR
         if (myBorrowings.isEmpty() && !fullName.isEmpty()) {
             List<Book> books = InMemoryStore.getAllBooks();
-            Book firstBook = books.isEmpty() ? null : books.get(0);
-            Book secondBook = books.size() > 1 ? books.get(1) : firstBook;
+            Book firstBook = books.stream().filter(x -> x.getBookId() == 145).findFirst()
+                    .orElse(books.isEmpty() ? null : books.get(0));
+            Book secondBook = books.stream().filter(x -> x.getBookId() == 163).findFirst()
+                    .orElse(books.size() > 1 ? books.get(1) : firstBook);
 
             // Phiếu mẫu 2: Quá hạn 3 ngày (15.000 VNĐ) để thử ngay Thanh toán QR Phạt bên USER
             Borrowing overdueSample = new Borrowing();
@@ -627,7 +629,7 @@ public class LibraryService {
             return Response.error("Thẻ độc giả của bạn đang bị khóa hoặc không hợp lệ.");
         }
 
-        // Kiểm tra giới hạn số sách đang mượn & tránh mượn trùng cùng đầu sách đang giữ
+        // Kiểm tra giới hạn số phiếu đang giữ (tối đa 10 phiếu) — vẫn cho mượn thêm bản khác nếu kho còn sách
         int activeCount = 0;
         for (Borrowing b : InMemoryStore.getAllBorrowings()) {
             boolean isMine = (userId > 0 && b.getUserId() == userId)
@@ -635,16 +637,9 @@ public class LibraryService {
                     || (b.getReaderName() != null && b.getReaderName().equalsIgnoreCase(reader.getFullName()));
             if (!isMine || "RETURNED".equalsIgnoreCase(b.getStatus())) continue;
             activeCount++;
-            if (b.getDetails() != null) {
-                for (BorrowingDetail d : b.getDetails()) {
-                    if (d.getBookId() == bookId) {
-                        return Response.error("Bạn đang mượn cuốn '" + book.getTitle() + "' trong mục 'Sách Của Tôi'.");
-                    }
-                }
-            }
         }
-        if (activeCount >= 5) {
-            return Response.error("Bạn đang giữ tối đa " + activeCount + "/5 phiếu chưa trả. Vui lòng trả bớt sách trước khi mượn thêm.");
+        if (activeCount >= 10) {
+            return Response.error("Bạn đang giữ tối đa " + activeCount + "/10 phiếu chưa trả. Vui lòng trả bớt sách trước khi mượn thêm.");
         }
 
         // Trừ tồn kho sách & tạo phiếu mượn
