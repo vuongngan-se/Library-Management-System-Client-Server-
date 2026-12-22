@@ -36,10 +36,19 @@ public class LibraryService {
             switch (action) {
                 case "LOGIN":
                     return handleLogin(data);
+                case "VERIFY_2FA":
+                    return handleVerify2Fa(data);
+                case "LOGOUT":
+                    return handleLogout(request);
                 case "PING":
                     return handlePing(data);
                 case "REGISTER":
                     return handleRegister(data);
+                case "GET_2FA_STATUS":
+                case "SETUP_2FA":
+                case "ENABLE_2FA":
+                case "DISABLE_2FA":
+                    return handleTwoFactorAction(request);
                 case "GET_BOOKS":
                     return Response.success("Lấy danh sách sách thành công", InMemoryStore.getAllBooks());
                 case "SEARCH_BOOKS":
@@ -194,34 +203,138 @@ public class LibraryService {
 
     private Response handleLogin(Object data) {
         Map<?, ?> map = mapper.convertValue(data, Map.class);
-        String username = (String) map.get("username");
-        String password = (String) map.get("password");
+        String username = map.get("username") != null ? map.get("username").toString().trim() : null;
+        String password = map.get("password") != null ? map.get("password").toString() : null;
 
         if (username == null || password == null) {
             return Response.error("Tên đăng nhập và mật khẩu không được trống.");
         }
 
         User user = InMemoryStore.findUserByUsername(username);
-        if (user != null && user.getPassword() != null) {
-            boolean matches = user.getPassword().equals(password);
-            if (!matches && user.getPassword().startsWith("$2a$")) {
-                try {
-                    matches = org.mindrot.jbcrypt.BCrypt.checkpw(password, user.getPassword());
-                } catch (Exception ignored) {}
+        if (user != null && user.getPassword() != null && SecurityAuthService.verifyPassword(password, user.getPassword())) {
+            // Tự động nâng cấp mật khẩu seed cũ (plaintext) sang BCrypt Hash sau lần đăng nhập hợp lệ
+            if (!SecurityAuthService.isBcryptHash(user.getPassword())) {
+                InMemoryStore.resetPassword(user.getUserId(), SecurityAuthService.hashPassword(password));
             }
-            if (matches) {
-                User safeUser = new User(
-                        user.getUserId(),
-                        user.getUsername(),
-                        null,
-                        user.getFullName(),
-                        user.getRole(),
-                        user.getStatus()
-                );
-                return Response.success("Đăng nhập thành công", safeUser);
+
+            if (SecurityAuthService.isTwoFactorEnabled(user.getUsername())) {
+                String preAuthToken = SecurityAuthService.issuePreAuth2FaToken(user);
+                Map<String, Object> twoFaData = new HashMap<>();
+                twoFaData.put("preAuthToken", preAuthToken);
+                twoFaData.put("username", user.getUsername());
+                twoFaData.put("fullName", user.getFullName());
+                return new Response("2FA_REQUIRED",
+                        "Tài khoản đang bật bảo mật 2 lớp (2FA). Vui lòng nhập mã OTP 6 số từ Google Authenticator.",
+                        twoFaData);
             }
+
+            User safeUser = buildAuthenticatedUserResponse(user, false);
+            return Response.success("Đăng nhập thành công", safeUser);
         }
         return Response.error("Tài khoản hoặc mật khẩu không chính xác.");
+    }
+
+    private Response handleVerify2Fa(Object data) {
+        if (data == null) {
+            return Response.error("Thiếu dữ liệu xác thực 2FA.");
+        }
+        Map<?, ?> map = mapper.convertValue(data, Map.class);
+        String preAuthToken = map.get("preAuthToken") != null ? map.get("preAuthToken").toString().trim() : "";
+        String code = map.get("code") != null ? map.get("code").toString().trim() : "";
+
+        SecurityAuthService.TokenClaims claims = SecurityAuthService.verifyToken(preAuthToken, "PRE_AUTH_2FA");
+        if (claims == null) {
+            return Response.error("Phiên chờ xác minh 2FA đã hết hạn hoặc không hợp lệ. Vui lòng đăng nhập lại.");
+        }
+        if (!SecurityAuthService.verifyLoginTwoFactor(claims.username, code)) {
+            return Response.error("Mã OTP 6 số không chính xác hoặc đã hết hiệu lực.");
+        }
+
+        SecurityAuthService.revokeToken(preAuthToken);
+        User user = InMemoryStore.findUserByUsername(claims.username);
+        if (user == null) {
+            return Response.error("Không tìm thấy tài khoản người dùng.");
+        }
+        User safeUser = buildAuthenticatedUserResponse(user, true);
+        return Response.success("Xác thực 2FA & đăng nhập thành công!", safeUser);
+    }
+
+    private Response handleLogout(Request request) {
+        if (request.getToken() != null && !request.getToken().trim().isEmpty()) {
+            SecurityAuthService.revokeToken(request.getToken());
+        } else if (request.getData() != null) {
+            SecurityAuthService.revokeToken(request.getData().toString());
+        }
+        return Response.success("Đã đăng xuất & thu hồi Session Token an toàn.", null);
+    }
+
+    private Response handleTwoFactorAction(Request request) {
+        String action = request.getAction();
+        Object data = request.getData();
+        Map<?, ?> map = (data instanceof Map) ? mapper.convertValue(data, Map.class) : Collections.emptyMap();
+
+        String username = null;
+        if (request.getToken() != null && !request.getToken().trim().isEmpty()) {
+            SecurityAuthService.TokenClaims claims = SecurityAuthService.verifyToken(request.getToken(), "SESSION");
+            if (claims != null) {
+                username = claims.username;
+            }
+        }
+        if ((username == null || username.isEmpty()) && map.get("username") != null) {
+            username = map.get("username").toString().trim();
+        }
+        if (username == null || username.isEmpty()) {
+            return Response.error("Không xác định được tài khoản để cấu hình 2FA.");
+        }
+
+        switch (action) {
+            case "GET_2FA_STATUS": {
+                Map<String, Object> status = new HashMap<>();
+                status.put("username", username);
+                status.put("enabled", SecurityAuthService.isTwoFactorEnabled(username));
+                return Response.success("Lấy trạng thái bảo mật 2FA thành công", status);
+            }
+            case "SETUP_2FA": {
+                Map<String, Object> setupData = SecurityAuthService.beginTwoFactorSetup(username);
+                return Response.success("Đã tạo khóa thiết lập 2FA Google Authenticator", setupData);
+            }
+            case "ENABLE_2FA": {
+                String otpCode = map.get("code") != null ? map.get("code").toString().trim() : "";
+                boolean ok = SecurityAuthService.confirmEnableTwoFactor(username, otpCode);
+                if (ok) {
+                    return Response.success("Đã kích hoạt bảo mật 2 lớp (2FA) thành công!", true);
+                }
+                return Response.error("Mã OTP 6 số không khớp. Vui lòng kiểm tra lại đồng hồ hoặc mã QR.");
+            }
+            case "DISABLE_2FA": {
+                String password = map.get("password") != null ? map.get("password").toString() : "";
+                String otpCode = map.get("code") != null ? map.get("code").toString().trim() : "";
+                User user = InMemoryStore.findUserByUsername(username);
+                boolean authorized = (!otpCode.isEmpty() && SecurityAuthService.verifyLoginTwoFactor(username, otpCode))
+                        || (!password.isEmpty() && user != null && SecurityAuthService.verifyPassword(password, user.getPassword()));
+                if (!authorized) {
+                    return Response.error("Vui lòng nhập đúng mã OTP 6 số hiện tại hoặc mật khẩu tài khoản để tắt 2FA.");
+                }
+                SecurityAuthService.disableTwoFactor(username);
+                return Response.success("Đã tắt bảo mật 2 lớp (2FA) cho tài khoản " + username + ".", false);
+            }
+            default:
+                return Response.error("Lệnh 2FA không hợp lệ.");
+        }
+    }
+
+    private User buildAuthenticatedUserResponse(User user, boolean twoFactorEnabled) {
+        User safeUser = new User(
+                user.getUserId(),
+                user.getUsername(),
+                null,
+                user.getFullName(),
+                user.getRole(),
+                user.getStatus()
+        );
+        safeUser.setTwoFactorEnabled(twoFactorEnabled);
+        safeUser.setSessionToken(SecurityAuthService.issueSessionToken(safeUser, "DIRECT"));
+        return safeUser;
     }
 
     private Response handleRegister(Object data) {
@@ -253,7 +366,7 @@ public class LibraryService {
             return Response.error("Tên đăng nhập '" + username + "' đã được sử dụng. Vui lòng chọn tên khác.");
         }
 
-        User newUser = new User(0, username, password, fullName, role, "ACTIVE");
+        User newUser = new User(0, username, SecurityAuthService.hashPassword(password), fullName, role, "ACTIVE");
         boolean ok = InMemoryStore.registerUser(newUser);
         if (ok) {
             // Tự động tạo hồ sơ thẻ độc giả tương ứng trong bảng readers nếu chưa tồn tại
@@ -1079,6 +1192,7 @@ public class LibraryService {
             user.setStatus("ACTIVE");
         }
 
+        user.setPassword(SecurityAuthService.hashPassword(user.getPassword()));
         boolean ok = InMemoryStore.registerUser(user);
         if (ok) {
             User safe = new User(user.getUserId(), user.getUsername(), null, user.getFullName(), user.getRole(), user.getStatus());
@@ -1096,6 +1210,9 @@ public class LibraryService {
             return Response.error("Họ và tên không được để trống.");
         }
 
+        if (user.getPassword() != null && !user.getPassword().trim().isEmpty()) {
+            user.setPassword(SecurityAuthService.hashPassword(user.getPassword().trim()));
+        }
         boolean ok = InMemoryStore.updateUser(user);
         if (ok) {
             return Response.success("Cập nhật thông tin tài khoản thành công!", user);
@@ -1116,7 +1233,7 @@ public class LibraryService {
             return Response.error("Mật khẩu mới phải có ít nhất 4 ký tự.");
         }
 
-        boolean ok = InMemoryStore.resetPassword(userId, newPassword);
+        boolean ok = InMemoryStore.resetPassword(userId, SecurityAuthService.hashPassword(newPassword));
         if (ok) {
             return Response.success("Đổi mật khẩu người dùng thành công!", userId);
         }

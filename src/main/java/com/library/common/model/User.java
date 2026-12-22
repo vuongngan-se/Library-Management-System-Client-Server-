@@ -9,6 +9,8 @@ public class User implements Serializable {
     private String fullName;
     private String role;
     private String status;
+    private String sessionToken;
+    private boolean twoFactorEnabled;
 
     public User() {}
 
@@ -38,4 +40,10 @@ public class User implements Serializable {
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
+
+    public String getSessionToken() { return sessionToken; }
+    public void setSessionToken(String sessionToken) { this.sessionToken = sessionToken; }
+
+    public boolean isTwoFactorEnabled() { return twoFactorEnabled; }
+    public void setTwoFactorEnabled(boolean twoFactorEnabled) { this.twoFactorEnabled = twoFactorEnabled; }
 }

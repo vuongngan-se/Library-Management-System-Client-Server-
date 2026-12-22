@@ -120,6 +120,13 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
     - **Giao thức Streaming phân mảnh (`UPLOAD_FILE_INIT`, `UPLOAD_FILE_CHUNK`, `UPLOAD_FILE_COMPLETE`, `DOWNLOAD_FILE_INIT`, `DOWNLOAD_FILE_CHUNK`, `GET_BOOK_ASSETS_INFO`)**: Chia nhỏ tệp tin thành các chunk (`2 KB` - `32 KB` theo kích thước tệp), truyền tải an toàn qua kênh TCP Socket có hỗ trợ mã hóa **AES-256**, được ghi nhận trực quan trên **Mini-Wireshark (`PacketInspector`)** và miễn đếm ngưỡng giới hạn DoS 15 req/s cho các chunk đã xác thực.
     - **Hiển thị trực quan trên JavaFX & Mobile Web Portal**: Thanh tiến trình (`ProgressBar`) cùng tốc độ truyền thực tế (`KB/s`) ngay trên giao diện, hỗ trợ nhấn vào ảnh bìa thu nhỏ để **phóng to xem chi tiết**, đồng thời cấp phát trực tiếp ảnh bìa và E-Book PDF qua HTTP `/api/books/cover` & `/api/books/ebook` trên Cổng Web Di Động.
 
+14. **Bảo Mật Phiên 3 Lớp: Băm Mật Khẩu BCrypt + Session Token HMAC-SHA256 (RBAC Socket) + 2FA TOTP QR**:
+    - **Băm mật khẩu một chiều (`BCrypt` kèm Salt)**: Tự động băm mật khẩu khi đăng ký (`REGISTER`), tạo/sửa/đặt lại mật khẩu tài khoản; đồng thời nâng cấp ngầm các tài khoản seed cũ sang `$2a$10$...` ngay sau lần đăng nhập hợp lệ đầu tiên (*Lazy Migration*).
+    - **Token phiên ký số (`HMAC-SHA256 Session Token`) & Phân quyền RBAC tầng Socket (`ClientHandler`)**:
+      - Mỗi lần đăng nhập cấp `SessionToken` ký HMAC-SHA256 có thời hạn (`TTL`) gắn chặt với `sessionId` và đính kèm tự động qua `Request.token` trên `SocketClient` (soi thấy trực tiếp trên **Mini-Wireshark**).
+      - Chặn ngay ở tầng Socket các kết nối chưa xác thực (`401 Unauthorized`), token giả mạo/hết hạn/đã thu hồi (`LOGOUT` hoặc bị `KICK_SESSION`), và chặn lệnh vượt quyền (`403 Forbidden` khi `USER` gọi lệnh `STAFF`/`ADMIN` hoặc `STAFF` gọi lệnh `ADMIN`).
+    - **Xác thực 2 lớp 2FA TOTP chuẩn RFC 6238 (Google Authenticator)**: Nút **`🛡️ 2FA`** ngay trên thanh công cụ cho phép bật/tắt tùy chọn (mặc định tắt để tiện demo nhanh), hiển thị **mã QR Code** chuẩn `otpauth://totp/SmartLib:...` để quét bằng **Google Authenticator / Microsoft Authenticator** và xác thực 2 bước (`LOGIN` ➔ `2FA_REQUIRED` ➔ `VERIFY_2FA`).
+
 ---
 
 ### B. Phân Hệ Nghiệp Vụ Quản Lý Thư Viện (Library Management System)
@@ -217,14 +224,15 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
     │   │       ├── dao/
     │   │       │   └── InMemoryStore.java       # Bộ nhớ giả lập CSDL tự động khi không có MySQL
     │   │       ├── net/
-    │   │       │   ├── ClientHandler.java       # Xử lý đa luồng từng kết nối, Bắt tay RSA, Giải mã AES, Rate Limiting
-    │   │       │   ├── ClientSessionManager.java# Quản lý danh sách các Socket Client đang trực tuyến
+    │   │       │   ├── ClientHandler.java       # Xử lý đa luồng, Bắt tay RSA, Giải mã AES, Xác thực Token HMAC/RBAC & Rate Limiting
+    │   │       │   ├── ClientSessionManager.java# Quản lý danh sách các Socket Client đang trực tuyến & thu hồi phiên khi Kick
     │   │       │   ├── DiscoveryServer.java     # UDP Server: Lắng nghe broadcast cổng 8889 và trả lời IP/Port
     │   │       │   ├── EmbeddedHttpServer.java  # HTTP Server: Cấp phát Web Portal, Ảnh bìa/E-Book (/api/books/*), Checkout QR (/pay) & REST API cổng 8080
     │   │       │   ├── ChatManager.java         # Quản lý phòng chat và phát sóng sự kiện đa luồng theo vai trò
     │   │       │   └── NetworkSimulationConfig.java # Cấu hình độ trễ mạng giả lập & chống DoS
     │   │       └── service/
-    │   │           ├── LibraryService.java      # Xử lý toàn bộ logic nghiệp vụ thư viện & truyền tải chunked file
+    │   │           ├── LibraryService.java      # Xử lý toàn bộ logic nghiệp vụ thư viện, 2FA & truyền tải chunked file
+    │   │           ├── SecurityAuthService.java # Băm BCrypt, ký/thu hồi HMAC-SHA256 Token, RBAC Socket & 2FA TOTP RFC 6238
     │   │           ├── FileStorageService.java  # Lưu trữ Ảnh bìa/E-Book PDF, sinh tệp mẫu & phiên upload/download phân mảnh
     │   │           ├── PaymentConfig.java       # Cấu hình tài khoản VietQR nhận tiền & phiên giao dịch QR Pay
     │   │           ├── AiChatbotService.java    # Xử lý ngôn ngữ tự nhiên (NLP) & tra cứu sách thông minh cho AI
@@ -235,10 +243,10 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
     │       │   ├── style.css                    # Bộ giao diện Modern Flat UI (Chế độ Sáng)
     │       │   └── style-dark.css               # Bộ giao diện Dark Palette (Chế độ Tối)
     │       └── com/library/client/views/
-    │           ├── LoginView.fxml               # Màn hình Đăng nhập, Đăng ký Độc giả & Dò tìm Server
-    │           └── MainView.fxml                # Màn hình chính Dashboard, Quản lý, QR Pay, Chatbot AI & Mini-Wireshark
+    │           ├── LoginView.fxml               # Màn hình Đăng nhập, Xác thực 2FA, Đăng ký Độc giả & Dò tìm Server
+    │           └── MainView.fxml                # Màn hình chính Dashboard, Quản lý, 2FA QR, QR Pay, Chatbot AI & Mini-Wireshark
     │
-    └── test/java/com/library/                   # [BỘ KIỂM THỬ TỰ ĐỘNG - 60/60 TESTS PASS]
+    └── test/java/com/library/                   # [BỘ KIỂM THỬ TỰ ĐỘNG - 65/65 TESTS PASS]
         ├── client/
         │   ├── MainViewLoadTest.java            # Kiểm tra tải và ánh xạ FXML an toàn
         │   ├── net/
@@ -259,7 +267,8 @@ Hệ thống được chia thành 2 phân hệ lớn: **Phân Hệ Lập Trình 
             └── service/
                 ├── AiChatbotServiceTest.java    # 7 bài test NLP AI: Tồn kho, Tác giả, Thể loại, Top sách, Quy chế phạt,...
                 ├── GeminiApiClientTest.java     # 3 bài test Google Gemini API: Key management, Mock handling & Fallback
-                └── LibraryServiceTest.java      # 23 bài test nghiệp vụ mượn, trả, gia hạn, QR Payment & phạt,...
+                ├── LibraryServiceTest.java      # 23 bài test nghiệp vụ mượn, trả, gia hạn, QR Payment & phạt,...
+                └── SocketSecurityAuthTest.java  # 5 bài test BCrypt, HMAC Token/Tamper, RBAC Socket 401/403, Kick/Logout & 2FA TOTP (5 tests)
 ```
 
 ---
@@ -397,11 +406,19 @@ Dưới đây là 7 kịch bản demo mẫu thể hiện trọn vẹn toàn bộ
   - Server lưu tệp xuống `library_files/` và phát sóng sự kiện `SYNC_BOOKS` qua `ChatManager`: mọi Client đang kết nối (kể cả tài khoản `USER` qua `ChatClientListener`) tự động làm mới ảnh bìa & thông tin E-Book theo thời gian thực.
   - Trên tab **"🔍 Mạng (Mini-Wireshark)"**, các gói tin chunk hiển thị rõ kích thước và tự động được mã hóa `🔒 AES-256` nếu bật chế độ bảo mật.
 
+### Kịch bản 11: Bảo Mật Phiên 3 Lớp (BCrypt, HMAC Session Token & 2FA Google Authenticator)
+* **Thao tác**:
+  1. Đăng nhập tài khoản `admin` / `admin123`. Mở tab **"🌐 Giám sát Mạng"** (bảng Mini-Wireshark) khi ở chế độ Plaintext và click vào một gói tin bất kỳ (`GET_BOOKS`, `GET_STATS`...) để quan sát trường `"token": "eyJ..."` được gắn kèm.
+  2. Nhấn nút **`🛡️ 2FA: Tắt`** trên thanh tiêu đề trên cùng. Mở ứng dụng **Google Authenticator** (hoặc Microsoft Authenticator) trên điện thoại, quét mã QR hiển thị trên hộp thoại và nhập mã OTP 6 số đang chạy để kích hoạt **`🛡️ 2FA: Bật`**.
+  3. Nhấn **"Đăng xuất"** (gửi lệnh `LOGOUT` thu hồi token cũ trên Server) rồi đăng nhập lại `admin` / `admin123`: hộp thoại **Xác Thực 2 Lớp (2FA)** hiện lên yêu cầu nhập 6 số OTP mới nhất trên điện thoại.
+* **Hiện tượng**:
+  - Nhập đúng 6 số OTP qua lệnh `VERIFY_2FA` mới nhận được `SessionToken` chính thức và truy cập hệ thống; các lệnh gửi trái phép không có token hoặc sai vai trò bị `ClientHandler` chặn tức thì (`401 Unauthorized` / `403 Forbidden`).
+
 ---
 
 ## 🏆 6. Kết Quả Kiểm Thử Tự Động (Automated Test Suite)
 
-Dự án được xây dựng với bộ kiểm thử tự động toàn diện bằng **JUnit 5**, bao phủ toàn bộ các tầng Mạng, Mật mã, Giao thức, Truyền tải File Socket, Phát sóng đa luồng, Web Server, QR Payment, NLP Chatbot AI và Nghiệp vụ CSDL:
+Dự án được xây dựng với bộ kiểm thử tự động toàn diện bằng **JUnit 5**, bao phủ toàn bộ các tầng Mạng, Mật mã, Bảo mật Phiên/2FA, Giao thức, Truyền tải File Socket, Phát sóng đa luồng, Web Server, QR Payment, NLP Chatbot AI và Nghiệp vụ CSDL:
 
 ```bash
 mvn test
@@ -425,13 +442,14 @@ mvn test
 [INFO] Running com.library.server.service.AiChatbotServiceTest (7 tests)
 [INFO] Running com.library.server.service.GeminiApiClientTest (3 tests)
 [INFO] Running com.library.server.service.LibraryServiceTest (23 tests)
+[INFO] Running com.library.server.service.SocketSecurityAuthTest (5 tests)
 [INFO] 
 [INFO] Results:
 [INFO] 
-[INFO] Tests run: 60, Failures: 0, Errors: 0, Skipped: 0
+[INFO] Tests run: 65, Failures: 0, Errors: 0, Skipped: 0
 [INFO] 
 [INFO] ------------------------------------------------------------------------
 [INFO] BUILD SUCCESS
 [INFO] ------------------------------------------------------------------------
 ```
-🎯 **Kết quả**: **60/60 bài test vượt qua thành công (100% Pass)**.
+🎯 **Kết quả**: **65/65 bài test vượt qua thành công (100% Pass)**.

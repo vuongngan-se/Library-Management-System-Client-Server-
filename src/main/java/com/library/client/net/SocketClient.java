@@ -27,6 +27,9 @@ public class SocketClient {
     private boolean encryptionEnabled = false;
     private SecretKey aesKey = null;
 
+    // Session Token (HMAC-SHA256) nhận sau khi đăng nhập thành công
+    private volatile String sessionToken = null;
+
     private SocketClient() {}
 
     public static synchronized SocketClient getInstance() {
@@ -137,6 +140,15 @@ public class SocketClient {
             }
         }
 
+        if (req.getToken() == null && sessionToken != null && !sessionToken.isEmpty()
+                && !"HANDSHAKE_INIT".equals(req.getAction())
+                && !"HANDSHAKE_EXCHANGE".equals(req.getAction())
+                && !"LOGIN".equals(req.getAction())
+                && !"VERIFY_2FA".equals(req.getAction())
+                && !"REGISTER".equals(req.getAction())) {
+            req.setToken(sessionToken);
+        }
+
         // Nếu chế độ mã hóa đang BẬT (trừ các lệnh Handshake)
         if (encryptionEnabled && aesKey != null && !"HANDSHAKE_INIT".equals(req.getAction()) && !"HANDSHAKE_EXCHANGE".equals(req.getAction())) {
             try {
@@ -210,11 +222,24 @@ public class SocketClient {
         return connected && socket != null && !socket.isClosed();
     }
 
+    public void setSessionToken(String sessionToken) {
+        this.sessionToken = sessionToken;
+    }
+
+    public String getSessionToken() {
+        return sessionToken;
+    }
+
+    public void clearSessionToken() {
+        this.sessionToken = null;
+    }
+
     public void disconnect() {
         try {
             if (socket != null && !socket.isClosed()) socket.close();
         } catch (IOException ignored) {}
         connected = false;
+        this.sessionToken = null;
     }
 
     public String getServerHost() {

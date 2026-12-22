@@ -61,6 +61,7 @@ public class MainController {
 
     @FXML private Label lblUserInfo;
     @FXML private Label lblNetworkStatus;
+    @FXML private Button btnSecurity2Fa;
     @FXML private Button btnThemeToggle;
     private boolean isDarkMode = false;
 
@@ -314,6 +315,10 @@ public class MainController {
 
     public void initUser(User user) {
         this.currentUser = user;
+        if (user.getSessionToken() != null && !user.getSessionToken().isEmpty()) {
+            socketClient.setSessionToken(user.getSessionToken());
+        }
+        updateTwoFactorButtonUi(user.isTwoFactorEnabled());
         lblUserInfo.setText("Xin chào, " + user.getFullName() + " (" + user.getRole() + ")");
 
         boolean isAdmin = "ADMIN".equalsIgnoreCase(user.getRole());
@@ -1563,7 +1568,18 @@ public class MainController {
                 }
             }
 
-            Response respBorrowings = socketClient.sendRequest(new Request("GET_BORROWINGS", null));
+            boolean isInternal = currentUser != null &&
+                    ("ADMIN".equalsIgnoreCase(currentUser.getRole()) || "STAFF".equalsIgnoreCase(currentUser.getRole()));
+            Response respBorrowings;
+            if (isInternal) {
+                respBorrowings = socketClient.sendRequest(new Request("GET_BORROWINGS", null));
+            } else {
+                Map<String, Object> myReq = new HashMap<>();
+                myReq.put("userId", currentUser != null ? currentUser.getUserId() : 0);
+                myReq.put("username", currentUser != null ? currentUser.getUsername() : "");
+                myReq.put("fullName", currentUser != null ? currentUser.getFullName() : "");
+                respBorrowings = socketClient.sendRequest(new Request("GET_MY_BORROWINGS", myReq));
+            }
             if ("SUCCESS".equals(respBorrowings.getStatus())) {
                 List<Borrowing> list = socketClient.convertData(respBorrowings.getData(), new TypeReference<List<Borrowing>>() {});
                 tblDashboardBorrowings.setItems(FXCollections.observableArrayList(list));
@@ -2801,6 +2817,12 @@ public class MainController {
         Button btnManualConfirm = new Button("✅ Xác nhận đã thu tiền");
         btnManualConfirm.getStyleClass().add("btn-success");
         btnManualConfirm.setStyle("-fx-font-size: 13px; -fx-padding: 8 16; -fx-cursor: hand;");
+        boolean isInternalForQr = currentUser != null &&
+                ("ADMIN".equalsIgnoreCase(currentUser.getRole()) || "STAFF".equalsIgnoreCase(currentUser.getRole()));
+        if (!isInternalForQr) {
+            btnManualConfirm.setVisible(false);
+            btnManualConfirm.setManaged(false);
+        }
 
         Button btnCheckStatus = new Button("🔄 Kiểm tra ngay");
         btnCheckStatus.getStyleClass().add("btn-info");
@@ -2985,6 +3007,12 @@ public class MainController {
             heartbeatExecutor.shutdownNow();
         }
         ChatClientListener.getInstance().stop();
+        try {
+            if (socketClient.isConnected()) {
+                socketClient.sendRequest(new Request("LOGOUT", socketClient.getSessionToken()));
+            }
+        } catch (Exception ignored) {}
+        socketClient.clearSessionToken();
         socketClient.disconnect();
         try {
             FXMLLoader loader = new FXMLLoader(getClass().getResource("/com/library/client/views/LoginView.fxml"));
@@ -2999,6 +3027,178 @@ public class MainController {
             stage.centerOnScreen();
         } catch (IOException e) {
             e.printStackTrace();
+        }
+    }
+
+    private void updateTwoFactorButtonUi(boolean enabled) {
+        if (currentUser != null) {
+            currentUser.setTwoFactorEnabled(enabled);
+        }
+        if (btnSecurity2Fa != null) {
+            if (enabled) {
+                btnSecurity2Fa.setText("🛡️ 2FA: Bật");
+                btnSecurity2Fa.setStyle("-fx-background-color: rgba(16,185,129,0.45); -fx-border-color: #34d399; -fx-border-radius: 6; -fx-text-fill: white; -fx-font-size: 13px; -fx-font-weight: bold; -fx-padding: 7 12; -fx-background-radius: 6; -fx-cursor: hand;");
+            } else {
+                btnSecurity2Fa.setText("🛡️ 2FA: Tắt");
+                btnSecurity2Fa.setStyle("-fx-background-color: rgba(255,255,255,0.16); -fx-border-color: rgba(255,255,255,0.4); -fx-border-radius: 6; -fx-text-fill: white; -fx-font-size: 13px; -fx-font-weight: bold; -fx-padding: 7 12; -fx-background-radius: 6; -fx-cursor: hand;");
+            }
+        }
+    }
+
+    @FXML
+    public void handleOpen2FaSecurityDialog() {
+        if (currentUser == null) return;
+        try {
+            Response statusResp = socketClient.sendRequest(new Request("GET_2FA_STATUS", null));
+            boolean currentlyEnabled = currentUser.isTwoFactorEnabled();
+            if ("SUCCESS".equals(statusResp.getStatus()) && statusResp.getData() instanceof Map) {
+                currentlyEnabled = Boolean.TRUE.equals(((Map<?, ?>) statusResp.getData()).get("enabled"));
+                updateTwoFactorButtonUi(currentlyEnabled);
+            }
+
+            if (!currentlyEnabled) {
+                Response setupResp = socketClient.sendRequest(new Request("SETUP_2FA", null));
+                if (!"SUCCESS".equals(setupResp.getStatus()) || !(setupResp.getData() instanceof Map)) {
+                    showAlert("Lỗi 2FA", setupResp.getMessage());
+                    return;
+                }
+                Map<?, ?> setupMap = (Map<?, ?>) setupResp.getData();
+                String secret = setupMap.get("secret").toString();
+                String otpAuthUri = setupMap.get("otpAuthUri").toString();
+                Image qrImg = QRCodeUtils.generateQRCode(otpAuthUri, 200, 200);
+
+                Dialog<Void> dlg = new Dialog<>();
+                dlg.setTitle("Kích Hoạt Bảo Mật 2 Lớp (2FA)");
+                dlg.setHeaderText("🔐 Bảo Vệ Tài Khoản '" + currentUser.getUsername() + "' Bằng Google Authenticator");
+                dlg.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
+
+                VBox rootBox = new VBox(12);
+                rootBox.setPadding(new Insets(14));
+                rootBox.setAlignment(Pos.CENTER);
+                rootBox.setPrefWidth(420);
+
+                Label lblStep1 = new Label("1. Mở ứng dụng Google Authenticator (hoặc Microsoft Authenticator) trên điện thoại và quét mã QR:");
+                lblStep1.setWrapText(true);
+
+                ImageView qrView = new ImageView(qrImg);
+                qrView.setFitWidth(200);
+                qrView.setFitHeight(200);
+                VBox qrBox = new VBox(qrView);
+                qrBox.setAlignment(Pos.CENTER);
+                qrBox.setStyle("-fx-background-color: white; -fx-padding: 10; -fx-border-color: #cbd5e1; -fx-border-radius: 10; -fx-background-radius: 10;");
+
+                TextField txtSecret = new TextField(secret);
+                txtSecret.setEditable(false);
+                txtSecret.setStyle("-fx-font-family: 'Consolas', monospace; -fx-font-weight: bold; -fx-alignment: CENTER;");
+                Label lblManual = new Label("Hoặc nhập khóa thủ công:");
+                lblManual.setStyle("-fx-font-size: 11px; -fx-text-fill: #64748b;");
+
+                Label lblStep2 = new Label("2. Nhập mã OTP 6 số hiển thị trên điện thoại để hoàn tất kích hoạt:");
+                lblStep2.setWrapText(true);
+
+                TextField txtCode = new TextField();
+                txtCode.setPromptText("Nhập 6 chữ số OTP (VD: 123456)");
+                txtCode.setStyle("-fx-font-size: 15px; -fx-font-weight: bold; -fx-alignment: CENTER;");
+
+                Label lblMsg = new Label();
+                lblMsg.setWrapText(true);
+                lblMsg.setStyle("-fx-font-size: 12px;");
+
+                Button btnEnable = new Button("✅ Xác nhận & Bật 2FA");
+                btnEnable.getStyleClass().add("btn-success");
+                btnEnable.setMaxWidth(Double.MAX_VALUE);
+                btnEnable.setStyle("-fx-font-weight: bold; -fx-padding: 9 16; -fx-cursor: hand;");
+
+                btnEnable.setOnAction(ev -> {
+                    String otp = txtCode.getText().trim();
+                    if (!otp.matches("\\d{6}")) {
+                        lblMsg.setStyle("-fx-text-fill: #dc2626;");
+                        lblMsg.setText("Vui lòng nhập đủ 6 chữ số OTP.");
+                        return;
+                    }
+                    try {
+                        Map<String, Object> req = new HashMap<>();
+                        req.put("code", otp);
+                        Response r = socketClient.sendRequest(new Request("ENABLE_2FA", req));
+                        if ("SUCCESS".equals(r.getStatus())) {
+                            updateTwoFactorButtonUi(true);
+                            showLiveToast("🛡️ Đã bật Bảo mật 2 lớp (2FA) cho tài khoản " + currentUser.getUsername() + "!");
+                            dlg.close();
+                        } else {
+                            lblMsg.setStyle("-fx-text-fill: #dc2626;");
+                            lblMsg.setText(r.getMessage());
+                        }
+                    } catch (IOException ex) {
+                        lblMsg.setStyle("-fx-text-fill: #dc2626;");
+                        lblMsg.setText("Lỗi mạng: " + ex.getMessage());
+                    }
+                });
+
+                rootBox.getChildren().addAll(lblStep1, qrBox, lblManual, txtSecret, lblStep2, txtCode, lblMsg, btnEnable);
+                dlg.getDialogPane().setContent(rootBox);
+                dlg.showAndWait();
+            } else {
+                Dialog<Void> dlg = new Dialog<>();
+                dlg.setTitle("Quản Lý Bảo Mật 2 Lớp (2FA)");
+                dlg.setHeaderText("🟢 Bảo mật 2 lớp (2FA) ĐANG BẬT cho '" + currentUser.getUsername() + "'");
+                dlg.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
+
+                VBox rootBox = new VBox(12);
+                rootBox.setPadding(new Insets(14));
+                rootBox.setPrefWidth(390);
+
+                Label lblInfo = new Label("Mỗi lần đăng nhập, Server sẽ yêu cầu mã OTP 6 số từ Google Authenticator cùng với mật khẩu BCrypt và HMAC Session Token.");
+                lblInfo.setWrapText(true);
+
+                Label lblConfirm = new Label("Nếu muốn tắt 2FA, nhập mã OTP 6 số hiện tại hoặc mật khẩu tài khoản:");
+                lblConfirm.setWrapText(true);
+
+                PasswordField txtConfirm = new PasswordField();
+                txtConfirm.setPromptText("Nhập mã OTP 6 số hoặc mật khẩu hiện tại...");
+
+                Label lblMsg = new Label();
+                lblMsg.setWrapText(true);
+
+                Button btnDisable = new Button("🔓 Tắt Bảo Mật 2FA");
+                btnDisable.getStyleClass().add("btn-danger");
+                btnDisable.setMaxWidth(Double.MAX_VALUE);
+                btnDisable.setStyle("-fx-font-weight: bold; -fx-padding: 8 14; -fx-cursor: hand;");
+
+                btnDisable.setOnAction(ev -> {
+                    String val = txtConfirm.getText().trim();
+                    if (val.isEmpty()) {
+                        lblMsg.setStyle("-fx-text-fill: #dc2626;");
+                        lblMsg.setText("Vui lòng nhập OTP hoặc mật khẩu để xác nhận.");
+                        return;
+                    }
+                    try {
+                        Map<String, Object> req = new HashMap<>();
+                        if (val.matches("\\d{6}")) {
+                            req.put("code", val);
+                        } else {
+                            req.put("password", val);
+                        }
+                        Response r = socketClient.sendRequest(new Request("DISABLE_2FA", req));
+                        if ("SUCCESS".equals(r.getStatus())) {
+                            updateTwoFactorButtonUi(false);
+                            showLiveToast("🔓 Đã tắt Bảo mật 2 lớp (2FA).");
+                            dlg.close();
+                        } else {
+                            lblMsg.setStyle("-fx-text-fill: #dc2626;");
+                            lblMsg.setText(r.getMessage());
+                        }
+                    } catch (IOException ex) {
+                        lblMsg.setStyle("-fx-text-fill: #dc2626;");
+                        lblMsg.setText("Lỗi mạng: " + ex.getMessage());
+                    }
+                });
+
+                rootBox.getChildren().addAll(lblInfo, lblConfirm, txtConfirm, lblMsg, btnDisable);
+                dlg.getDialogPane().setContent(rootBox);
+                dlg.showAndWait();
+            }
+        } catch (Exception e) {
+            showAlert("Lỗi bảo mật 2FA", "Không thể kết nối hoặc tạo mã QR 2FA: " + e.getMessage());
         }
     }
 

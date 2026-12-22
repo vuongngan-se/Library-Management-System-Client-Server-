@@ -9,10 +9,14 @@ import javafx.application.Platform;
 import javafx.collections.FXCollections;
 import javafx.fxml.FXML;
 import javafx.fxml.FXMLLoader;
+import javafx.geometry.Insets;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonBar;
+import javafx.scene.control.ButtonType;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.TextField;
@@ -22,6 +26,7 @@ import javafx.stage.Stage;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 
 public class LoginController {
 
@@ -133,6 +138,7 @@ public class LoginController {
                 return;
             }
 
+            client.clearSessionToken();
             Map<String, String> creds = new HashMap<>();
             creds.put("username", username);
             creds.put("password", password);
@@ -142,7 +148,12 @@ public class LoginController {
 
             if ("SUCCESS".equals(response.getStatus())) {
                 User user = client.convertData(response.getData(), User.class);
+                client.setSessionToken(user.getSessionToken());
                 openMainWindow(user);
+            } else if ("2FA_REQUIRED".equals(response.getStatus()) && response.getData() instanceof Map) {
+                Map<?, ?> twoFaInfo = (Map<?, ?>) response.getData();
+                String preAuthToken = twoFaInfo.get("preAuthToken") != null ? twoFaInfo.get("preAuthToken").toString() : "";
+                promptAndVerify2Fa(client, preAuthToken, username);
             } else {
                 showError(response.getMessage());
             }
@@ -220,6 +231,75 @@ public class LoginController {
             showError("Cổng (Port) phải là số nguyên.");
         } catch (IOException e) {
             showError("Lỗi kết nối Socket: " + e.getMessage());
+        }
+    }
+
+    private void promptAndVerify2Fa(SocketClient client, String preAuthToken, String username) {
+        String inlineError = null;
+        while (true) {
+            Dialog<String> dlg = new Dialog<>();
+            dlg.setTitle("Xác Thực 2 Lớp (2FA)");
+            dlg.setHeaderText("🔐 Tài khoản '" + username + "' đang bật Google Authenticator");
+
+            ButtonType verifyBtnType = new ButtonType("Xác nhận OTP", ButtonBar.ButtonData.OK_DONE);
+            dlg.getDialogPane().getButtonTypes().addAll(verifyBtnType, ButtonType.CANCEL);
+
+            VBox box = new VBox(10);
+            box.setPadding(new Insets(12));
+            box.setPrefWidth(360);
+
+            Label lblHint = new Label("Mở ứng dụng Google Authenticator trên điện thoại và nhập mã 6 số:");
+            lblHint.setWrapText(true);
+
+            TextField txtOtp = new TextField();
+            txtOtp.setPromptText("Nhập 6 chữ số OTP (VD: 482910)");
+            txtOtp.setStyle("-fx-font-size: 16px; -fx-font-weight: bold; -fx-alignment: CENTER;");
+
+            Label lblDlgErr = new Label(inlineError != null ? inlineError : "");
+            lblDlgErr.setStyle("-fx-text-fill: #e74c3c; -fx-font-size: 12px;");
+            lblDlgErr.setWrapText(true);
+            lblDlgErr.setVisible(inlineError != null);
+            lblDlgErr.setManaged(inlineError != null);
+
+            box.getChildren().addAll(lblHint, txtOtp, lblDlgErr);
+            dlg.getDialogPane().setContent(box);
+            Platform.runLater(txtOtp::requestFocus);
+
+            dlg.setResultConverter(btn -> btn == verifyBtnType ? txtOtp.getText().trim() : null);
+
+            Optional<String> result = dlg.showAndWait();
+            if (result.isEmpty()) {
+                showError("Đã hủy xác minh 2FA.");
+                return;
+            }
+
+            String otp = result.get();
+            if (!otp.matches("\\d{6}")) {
+                inlineError = "Vui lòng nhập đủ 6 chữ số OTP.";
+                continue;
+            }
+
+            try {
+                Map<String, String> verifyData = new HashMap<>();
+                verifyData.put("preAuthToken", preAuthToken);
+                verifyData.put("code", otp);
+                Response vResp = client.sendRequest(new Request("VERIFY_2FA", verifyData));
+                if ("SUCCESS".equals(vResp.getStatus())) {
+                    User user = client.convertData(vResp.getData(), User.class);
+                    client.setSessionToken(user.getSessionToken());
+                    openMainWindow(user);
+                    return;
+                } else {
+                    inlineError = vResp.getMessage();
+                    if (inlineError != null && inlineError.contains("hết hạn")) {
+                        showError(inlineError);
+                        return;
+                    }
+                }
+            } catch (IOException ex) {
+                showError("Lỗi kết nối khi xác thực 2FA: " + ex.getMessage());
+                return;
+            }
         }
     }
 

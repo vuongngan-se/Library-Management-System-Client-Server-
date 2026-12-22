@@ -61,6 +61,7 @@ public class ClientSessionManager {
     }
 
     public static boolean kickSession(String sessionId) {
+        com.library.server.service.SecurityAuthService.revokeSessionId(sessionId);
         ClientHandler handler = sessionHandlerMap.get(sessionId);
         if (handler != null) {
             handler.disconnect();

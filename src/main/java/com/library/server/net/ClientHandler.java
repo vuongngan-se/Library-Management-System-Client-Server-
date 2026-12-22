@@ -6,6 +6,7 @@ import com.library.common.protocol.NetworkUtils;
 import com.library.common.protocol.Request;
 import com.library.common.protocol.Response;
 import com.library.server.service.LibraryService;
+import com.library.server.service.SecurityAuthService;
 
 import javax.crypto.SecretKey;
 import java.io.DataInputStream;
@@ -114,9 +115,14 @@ public class ClientHandler implements Runnable {
 
                 // 1. Kiểm tra Rate Limiting & DoS Protection (Chống spam request)
                 String reqAction = request.getAction();
+                SecurityAuthService.TokenClaims reqClaims = (request.getToken() != null && !request.getToken().trim().isEmpty())
+                        ? SecurityAuthService.verifyToken(request.getToken(), "SESSION")
+                        : null;
+                com.library.common.model.ClientSession curSession = ClientSessionManager.getSession(sessionId);
+                boolean hasAuthenticatedSession = reqClaims != null
+                        || (curSession != null && !"GUEST".equalsIgnoreCase(curSession.getRole()));
                 boolean isAuthenticatedChunkTransfer = ("UPLOAD_FILE_CHUNK".equals(reqAction) || "DOWNLOAD_FILE_CHUNK".equals(reqAction))
-                        && ClientSessionManager.getSession(sessionId) != null
-                        && !"GUEST".equalsIgnoreCase(ClientSessionManager.getSession(sessionId).getRole());
+                        && hasAuthenticatedSession;
 
                 if (NetworkSimulationConfig.isRateLimitEnabled() && !isAuthenticatedChunkTransfer) {
                     long now = System.currentTimeMillis();
@@ -131,22 +137,36 @@ public class ClientHandler implements Runnable {
                                 "🛡️ [SECURITY DEFENSE] Tần suất gửi yêu cầu quá nhanh (" + requestCountInWindow + " req/giây > " +
                                         NetworkSimulationConfig.getMaxRequestsPerSecond() + " req/s). Yêu cầu đã bị hệ thống phòng thủ DoS chặn tạm thời!"
                         );
-                        if (wasEncrypted) {
-                            try {
-                                String bJson = NetworkUtils.getMapper().writeValueAsString(blockedResp);
-                                String enc = CryptoUtils.encryptAes(bJson, sessionAesKey);
-                                NetworkUtils.sendJson(dos, new Response("ERROR", "ENCRYPTED", enc));
-                            } catch (Exception ex) {
-                                NetworkUtils.sendJson(dos, blockedResp);
-                            }
-                        } else {
-                            NetworkUtils.sendJson(dos, blockedResp);
-                        }
+                        sendProtocolResponse(dos, blockedResp, wasEncrypted);
                         continue;
                     }
                 }
 
-                // 2. Mô phỏng độ trễ mạng (Network Latency & Jitter Simulation)
+                // 2. Xác thực Session Token (HMAC-SHA256) & Phân quyền RBAC ở tầng Socket
+                if (!SecurityAuthService.isPublicAction(reqAction)) {
+                    String effectiveRole;
+                    if (request.getToken() != null && !request.getToken().trim().isEmpty()) {
+                        if (reqClaims == null) {
+                            sendProtocolResponse(dos, Response.error("401 Unauthorized: Session Token không hợp lệ, đã hết hạn hoặc đã bị thu hồi."), wasEncrypted);
+                            continue;
+                        }
+                        effectiveRole = reqClaims.role;
+                        if (curSession != null && "GUEST".equalsIgnoreCase(curSession.getRole())) {
+                            ClientSessionManager.updateUser(sessionId, reqClaims.username, reqClaims.username, reqClaims.role);
+                        }
+                    } else {
+                        effectiveRole = curSession != null ? curSession.getRole() : "GUEST";
+                    }
+
+                    SecurityAuthService.AuthDecision authDecision = SecurityAuthService.authorizeSocketAction(reqAction, effectiveRole);
+                    if (!authDecision.allowed) {
+                        System.err.println("[SECURITY RBAC] Từ chối lệnh [" + reqAction + "] từ phiên [" + sessionId + "] role=" + effectiveRole);
+                        sendProtocolResponse(dos, Response.error(authDecision.message), wasEncrypted);
+                        continue;
+                    }
+                }
+
+                // 3. Mô phỏng độ trễ mạng (Network Latency & Jitter Simulation)
                 int latency = NetworkSimulationConfig.getSimulatedLatencyMs();
                 if (latency > 0) {
                     if (NetworkSimulationConfig.isJitterEnabled()) {
@@ -160,18 +180,27 @@ public class ClientHandler implements Runnable {
 
                 Response response = service.handleRequest(request);
 
-                // If login success, update user info in session
-                if ("LOGIN".equals(request.getAction()) && "SUCCESS".equals(response.getStatus()) && response.getData() != null) {
+                // Cập nhật danh tính & gắn Session Token theo đúng sessionId kết nối khi LOGIN / VERIFY_2FA thành công
+                if (("LOGIN".equals(reqAction) || "VERIFY_2FA".equals(reqAction))
+                        && "SUCCESS".equals(response.getStatus()) && response.getData() != null) {
                     try {
                         User user = NetworkUtils.getMapper().convertValue(response.getData(), User.class);
                         if (user != null) {
+                            String boundToken = SecurityAuthService.issueSessionToken(user, sessionId);
+                            user.setSessionToken(boundToken);
+                            response.setData(user);
                             ClientSessionManager.updateUser(sessionId, user.getUsername(), user.getFullName(), user.getRole());
                         }
                     } catch (Exception ignored) {}
+                } else if ("LOGOUT".equals(reqAction)) {
+                    if (request.getToken() != null) {
+                        SecurityAuthService.revokeToken(request.getToken());
+                    }
+                    ClientSessionManager.updateUser(sessionId, "Chưa đăng nhập", "N/A", "GUEST");
                 }
 
                 synchronized (dos) {
-                    if ("REGISTER_CHAT_LISTENER".equals(request.getAction())) {
+                    if ("REGISTER_CHAT_LISTENER".equals(reqAction)) {
                         String username = request.getData() != null ? request.getData().toString().trim() : "Anonymous";
                         User dbUser = !username.isEmpty() ? com.library.server.dao.InMemoryStore.findUserByUsername(username) : null;
                         com.library.common.model.ClientSession session = ClientSessionManager.getSession(sessionId);
@@ -182,20 +211,7 @@ public class ClientHandler implements Runnable {
                         ClientSessionManager.updateUser(sessionId, username, "Chat Listener (" + username + ")", role);
                     }
 
-                    // Phản hồi kết quả: Nếu Request đến được mã hóa thì Response gửi về cũng được mã hóa AES
-                    if (wasEncrypted) {
-                        try {
-                            String respJson = NetworkUtils.getMapper().writeValueAsString(response);
-                            String encResp = CryptoUtils.encryptAes(respJson, sessionAesKey);
-                            Response encEnvelope = new Response(response.getStatus(), "ENCRYPTED", encResp);
-                            NetworkUtils.sendJson(dos, encEnvelope);
-                        } catch (Exception e) {
-                            System.err.println("[" + sessionId + "] Lỗi mã hóa phản hồi: " + e.getMessage());
-                            NetworkUtils.sendJson(dos, Response.error("Lỗi mã hóa phản hồi"));
-                        }
-                    } else {
-                        NetworkUtils.sendJson(dos, response);
-                    }
+                    sendProtocolResponseLocked(dos, response, wasEncrypted);
                 }
             }
         } catch (IOException e) {
@@ -204,6 +220,28 @@ public class ClientHandler implements Runnable {
             ChatManager.unregisterListener(sessionId);
             ClientSessionManager.unregister(sessionId);
             disconnect();
+        }
+    }
+
+    private void sendProtocolResponse(DataOutputStream dos, Response response, boolean wasEncrypted) throws IOException {
+        synchronized (dos) {
+            sendProtocolResponseLocked(dos, response, wasEncrypted);
+        }
+    }
+
+    private void sendProtocolResponseLocked(DataOutputStream dos, Response response, boolean wasEncrypted) throws IOException {
+        if (wasEncrypted) {
+            try {
+                String respJson = NetworkUtils.getMapper().writeValueAsString(response);
+                String encResp = CryptoUtils.encryptAes(respJson, sessionAesKey);
+                Response encEnvelope = new Response(response.getStatus(), "ENCRYPTED", encResp);
+                NetworkUtils.sendJson(dos, encEnvelope);
+            } catch (Exception e) {
+                System.err.println("[" + sessionId + "] Lỗi mã hóa phản hồi: " + e.getMessage());
+                NetworkUtils.sendJson(dos, Response.error("Lỗi mã hóa phản hồi"));
+            }
+        } else {
+            NetworkUtils.sendJson(dos, response);
         }
     }
 }
