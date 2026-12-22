@@ -34,7 +34,7 @@
                         <Insets right="15.0" />
                     </HBox.margin>
                 </Label>
-                <Button fx:id="btnSecurity2Fa" onAction="#handleOpen2FaSecurityDialog" style="-fx-background-color: rgba(16,185,129,0.22); -fx-border-color: rgba(52,211,153,0.65); -fx-border-radius: 6; -fx-text-fill: white; -fx-font-size: 13px; -fx-font-weight: bold; -fx-padding: 7 12; -fx-background-radius: 6; -fx-cursor: hand;" text="🛡️ 2FA: Tắt">
+                <Button fx:id="btnSecurity2Fa" onAction="#handleOpen2FaSecurityDialog" style="-fx-background-color: rgba(16,185,129,0.22); -fx-border-color: rgba(52,211,153,0.65); -fx-border-radius: 6; -fx-text-fill: white; -fx-font-size: 13px; -fx-font-weight: bold; -fx-padding: 7 12; -fx-background-radius: 6; -fx-cursor: hand;" text="🔐 2FA: Tắt">
                     <HBox.margin>
                         <Insets right="10.0" />
                     </HBox.margin>
@@ -166,6 +166,9 @@
                                                 </VBox.margin>
                                             </Label>
                                             <TableView fx:id="tblDashboardBorrowings" prefHeight="200.0" VBox.vgrow="ALWAYS">
+                                                <columnResizePolicy>
+                                                    <TableView fx:constant="CONSTRAINED_RESIZE_POLICY" />
+                                                </columnResizePolicy>
                                                 <columns>
                                                     <TableColumn fx:id="colDashId" prefWidth="70.0" text="Mã phiếu" />
                                                     <TableColumn fx:id="colDashReader" prefWidth="150.0" text="Mã độc giả" />
@@ -216,22 +219,22 @@
                             <VBox alignment="TOP_CENTER" maxWidth="300.0" minWidth="245.0" prefWidth="280.0" spacing="9.0" styleClass="card">
                                 <children>
                                     <Label styleClass="card-title" text="📖 Ảnh Bìa &amp; E-Book" />
-                                    <Label fx:id="lblSelectedCoverTitle" alignment="CENTER" maxWidth="Infinity" style="-fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: #1e3a8a;" text="Chưa chọn đầu sách" textAlignment="CENTER" wrapText="true" />
-                                    <StackPane onMouseClicked="#handlePreviewBookCover" prefHeight="312.0" prefWidth="222.0" style="-fx-background-color: #f1f5f9; -fx-min-width: 210; -fx-min-height: 294; -fx-max-width: 226; -fx-max-height: 316; -fx-background-radius: 10; -fx-border-color: #cbd5e1; -fx-border-radius: 10; -fx-cursor: hand; -fx-effect: dropshadow(gaussian, rgba(15,23,42,0.16), 10, 0, 0, 3);">
+                                    <Label fx:id="lblSelectedCoverTitle" alignment="CENTER" maxWidth="Infinity" styleClass="cover-title-label" text="Chưa chọn đầu sách" textAlignment="CENTER" wrapText="true" />
+                                    <StackPane onMouseClicked="#handlePreviewBookCover" prefHeight="312.0" prefWidth="222.0" style="-fx-min-width: 210; -fx-min-height: 294; -fx-max-width: 226; -fx-max-height: 316;" styleClass="cover-frame">
                                         <children>
                                             <VBox fx:id="boxCoverPlaceholder" alignment="CENTER" spacing="8.0" style="-fx-padding: 14;">
                                                 <children>
                                                     <Label style="-fx-font-size: 38px;" text="📖" />
-                                                    <Label style="-fx-font-size: 12px; -fx-text-fill: #64748b; -fx-font-weight: bold;" text="Nhấn chọn 1 đầu sách ở bảng bên trái để hiển thị ảnh bìa" textAlignment="CENTER" wrapText="true" />
+                                                    <Label styleClass="cover-placeholder-text" text="Nhấn chọn 1 đầu sách ở bảng bên trái để hiển thị ảnh bìa" textAlignment="CENTER" wrapText="true" />
                                                 </children>
                                             </VBox>
                                             <ImageView fx:id="imgBookCoverPreview" fitHeight="306.0" fitWidth="218.0" pickOnBounds="true" preserveRatio="true" />
                                         </children>
                                     </StackPane>
-                                    <Label style="-fx-font-size: 10.5px; -fx-text-fill: #2563eb;" text="🔍 Nhấn vào ảnh bìa để phóng to chi tiết" />
-                                    <VBox maxWidth="Infinity" spacing="4.0" style="-fx-background-color: rgba(59,130,246,0.06); -fx-border-color: rgba(59,130,246,0.22); -fx-border-radius: 8; -fx-background-radius: 8; -fx-padding: 8;">
+                                    <Label style="-fx-font-size: 10.5px; -fx-text-fill: #3b82f6;" text="🔍 Nhấn vào ảnh bìa để phóng to chi tiết" />
+                                    <VBox maxWidth="Infinity" spacing="4.0" styleClass="asset-status-box">
                                         <children>
-                                            <Label fx:id="lblBookAssetStatus" style="-fx-font-size: 11px; -fx-text-fill: #334155;" text="Chọn sách để tải ảnh bìa &amp; E-Book qua Socket" wrapText="true" />
+                                            <Label fx:id="lblBookAssetStatus" styleClass="asset-status-label" text="Chọn sách để tải ảnh bìa &amp; E-Book qua Socket" wrapText="true" />
                                         </children>
                                     </VBox>
                                     <Region VBox.vgrow="ALWAYS" />
@@ -480,9 +483,9 @@
                                         <children>
                                             <HBox alignment="CENTER_LEFT" spacing="10.0">
                                                 <children>
-                                                    <Label styleClass="card-title" text="🎛️ Bảng Điều Khiển Giả Lập Mạng &amp; Phòng Thủ DoS (Network Simulator &amp; Security)" style="-fx-text-fill: #2980b9;" />
+                                                    <Label styleClass="card-title" text="🎛 Bảng Điều Khiển Giả Lập Mạng &amp; Phòng Thủ DoS (Network Simulator &amp; Security)" style="-fx-text-fill: #38bdf8;" />
                                                     <Region HBox.hgrow="ALWAYS" />
-                                                    <Label fx:id="lblDefenseBadge" text="🛡️ Chống DoS: ĐANG BẢO VỆ" style="-fx-background-color: #27ae60; -fx-text-fill: white; -fx-font-weight: bold; -fx-padding: 3 8; -fx-background-radius: 12; -fx-font-size: 11px;" />
+                                                    <Label fx:id="lblDefenseBadge" text="🔒 Chống DoS: ĐANG BẢO VỆ" style="-fx-background-color: #27ae60; -fx-text-fill: white; -fx-font-weight: bold; -fx-padding: 3 8; -fx-background-radius: 12; -fx-font-size: 11px;" />
                                                 </children>
                                             </HBox>
                                             
@@ -588,7 +591,7 @@
                                                         </children>
                                                     </HBox>
                                                     <TextField fx:id="txtSearchPacket" prefWidth="170.0" promptText="🔍 Lọc từ khóa payload..." />
-                                                    <Button fx:id="btnPausePackets" onAction="#handleTogglePausePackets" styleClass="btn-warning" text="⏸️ Tạm dừng" />
+                                                    <Button fx:id="btnPausePackets" onAction="#handleTogglePausePackets" styleClass="btn-warning" text="⏸ Tạm dừng" />
                                                     <Button onAction="#handleClearPackets" styleClass="btn-secondary" text="🧹 Xóa log" />
                                                 </children>
                                             </HBox>
@@ -780,7 +783,7 @@
                     <HBox alignment="CENTER_LEFT" spacing="10.0" style="-fx-background-color: rgba(52, 152, 219, 0.1); -fx-padding: 10 15; -fx-background-radius: 6;">
                         <children>
                             <Label style="-fx-font-size: 13px; -fx-text-fill: #2980b9; -fx-font-weight: bold;" text="💡 Mẹo Độc giả:" />
-                            <Label style="-fx-font-size: 12px; -fx-text-fill: #34495e;" text="Chọn một phiếu mượn và nhấn 'Gia hạn thêm 7 ngày' để kéo dài thời gian, hoặc nhấn 'Thanh toán QR Phạt' nếu có phí quá hạn." />
+                            <Label style="-fx-font-size: 12px;" text="Chọn một phiếu mượn và nhấn 'Gia hạn thêm 7 ngày' để kéo dài thời gian, hoặc nhấn 'Thanh toán QR Phạt' nếu có phí quá hạn." />
                         </children>
                     </HBox>
                 </children>
@@ -800,7 +803,7 @@
                     </HBox>
 
                     <!-- Quick Suggestions Bar -->
-                    <HBox alignment="CENTER_LEFT" spacing="8.0" style="-fx-background-color: #f8fafc; -fx-padding: 8 12; -fx-background-radius: 8; -fx-border-color: #e2e8f0; -fx-border-radius: 8;">
+                    <HBox alignment="CENTER_LEFT" spacing="8.0" styleClass="ai-quickbar">
                         <children>
                             <Label text="Gợi ý nhanh:" style="-fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: #64748b;" />
                             <Button onAction="#handleQuickAiPrompt1" text="🔍 Sách Clean Code" style="-fx-font-size: 11px; -fx-padding: 4 10; -fx-background-radius: 12; -fx-background-color: #e0e7ff; -fx-text-fill: #4338ca; -fx-cursor: hand;" />

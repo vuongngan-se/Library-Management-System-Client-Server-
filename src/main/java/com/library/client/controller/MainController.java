@@ -529,8 +529,9 @@ public class MainController {
         Platform.runLater(() -> {
             HBox toast = new HBox(10);
             toast.setAlignment(Pos.CENTER_LEFT);
-            toast.setStyle("-fx-background-color: rgba(30, 41, 59, 0.95); -fx-background-radius: 8px; " +
-                    "-fx-padding: 10px 16px; -fx-effect: dropshadow(three-pass-box, rgba(0,0,0,0.25), 8, 0, 0, 3);");
+            toast.setStyle("-fx-background-color: rgba(15, 23, 42, 0.96); -fx-background-radius: 8px; " +
+                    "-fx-border-color: rgba(56, 189, 248, 0.5); -fx-border-width: 1px; -fx-border-radius: 8px; " +
+                    "-fx-padding: 10px 16px; -fx-effect: dropshadow(three-pass-box, rgba(0,0,0,0.35), 10, 0, 0, 3);");
             toast.setMaxWidth(460);
             toast.setMaxHeight(48);
             StackPane.setAlignment(toast, Pos.TOP_RIGHT);
@@ -3005,19 +3006,16 @@ public class MainController {
         String darkCss = getClass().getResource("/css/style-dark.css").toExternalForm();
 
         isDarkMode = !isDarkMode;
-        root.getStylesheets().clear();
-        scene.getStylesheets().clear();
-
         if (isDarkMode) {
-            root.getStylesheets().add(darkCss);
-            scene.getStylesheets().add(darkCss);
-            btnThemeToggle.setText("☀️ Giao diện Sáng");
+            root.getStylesheets().setAll(lightCss, darkCss);
+            scene.getStylesheets().setAll(lightCss, darkCss);
+            btnThemeToggle.setText("☀ Giao diện Sáng");
             showLiveToast("🌙 Đã chuyển sang chế độ Giao diện Tối");
         } else {
-            root.getStylesheets().add(lightCss);
-            scene.getStylesheets().add(lightCss);
+            root.getStylesheets().setAll(lightCss);
+            scene.getStylesheets().setAll(lightCss);
             btnThemeToggle.setText("🌙 Giao diện Tối");
-            showLiveToast("☀️ Đã chuyển sang chế độ Giao diện Sáng");
+            showLiveToast("☀ Đã chuyển sang chế độ Giao diện Sáng");
         }
     }
 
@@ -3056,10 +3054,10 @@ public class MainController {
         }
         if (btnSecurity2Fa != null) {
             if (enabled) {
-                btnSecurity2Fa.setText("🛡️ 2FA: Bật");
+                btnSecurity2Fa.setText("🔐 2FA: Bật");
                 btnSecurity2Fa.setStyle("-fx-background-color: rgba(16,185,129,0.45); -fx-border-color: #34d399; -fx-border-radius: 6; -fx-text-fill: white; -fx-font-size: 13px; -fx-font-weight: bold; -fx-padding: 7 12; -fx-background-radius: 6; -fx-cursor: hand;");
             } else {
-                btnSecurity2Fa.setText("🛡️ 2FA: Tắt");
+                btnSecurity2Fa.setText("🔐 2FA: Tắt");
                 btnSecurity2Fa.setStyle("-fx-background-color: rgba(255,255,255,0.16); -fx-border-color: rgba(255,255,255,0.4); -fx-border-radius: 6; -fx-text-fill: white; -fx-font-size: 13px; -fx-font-weight: bold; -fx-padding: 7 12; -fx-background-radius: 6; -fx-cursor: hand;");
             }
         }
